@@ -554,6 +554,7 @@ fn handle_get_settings(state: &DaemonState) -> Result<Value> {
         "laya_endpoint": cfg.decision_engine.laya.endpoint,
         "llm_provider": cfg.llm.provider,
         "llm_model": cfg.llm.model,
+        "llm_complex_model": cfg.llm.model_for(true),
         "nexusmind_enabled": cfg.nexusmind.enabled,
         "nexusmind_base_url": cfg.nexusmind.base_url,
         "nexusmind_project": cfg.nexusmind.project,
@@ -585,18 +586,28 @@ async fn handle_save_settings(state: &Arc<DaemonState>, params: &Value) -> Resul
         }
         if let Some(prov_val) = params.get("llm_provider") {
             if let Ok(prov) = serde_json::from_value::<LlmProviderKind>(prov_val.clone()) {
+                let prov_before = cfg.llm.provider;
                 cfg.llm.provider = prov;
                 cfg.llm.api_key_env = match prov {
                     LlmProviderKind::Claude => "ANTHROPIC_API_KEY".into(),
                     LlmProviderKind::Gemini => "GEMINI_API_KEY".into(),
                     LlmProviderKind::OpenAi => "OPENAI_API_KEY".into(),
                 };
+                if prov != prov_before {
+                    // A model id from the old provider would 404 on the new one.
+                    cfg.llm.model = prov.fast_model().into();
+                    cfg.llm.complex_model = None;
+                }
             }
         }
         if let Some(model) = params.get("llm_model").and_then(Value::as_str) {
             if !model.trim().is_empty() {
                 cfg.llm.model = model.trim().to_string();
             }
+        }
+        if let Some(model) = params.get("llm_complex_model").and_then(Value::as_str) {
+            let model = model.trim();
+            cfg.llm.complex_model = (!model.is_empty()).then(|| model.to_string());
         }
         if let Some(nm_en) = params.get("nexusmind_enabled").and_then(Value::as_bool) {
             cfg.nexusmind.enabled = nm_en;
@@ -997,7 +1008,7 @@ async fn handle_submit_prompt(state: &Arc<DaemonState>, params: &Value) -> Resul
         "reply": {
             "text": run.reply,
             "provider": llm.provider_name(),
-            "model": llm.model_name(),
+            "model": run.model.clone().unwrap_or_else(|| llm.model_name().to_string()),
         }
     }))
 }

@@ -79,6 +79,13 @@ impl LlmClient {
         }
     }
 
+    /// Same provider and key, different model (fast vs complex tier).
+    pub fn with_model(&self, model: &str) -> Self {
+        let mut next = self.clone();
+        next.config.model = model.to_string();
+        next
+    }
+
     pub fn model_name(&self) -> &str {
         &self.config.model
     }

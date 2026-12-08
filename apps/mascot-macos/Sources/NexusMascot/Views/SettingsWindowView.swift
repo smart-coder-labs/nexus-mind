@@ -34,7 +34,7 @@ struct SettingsWindowView: View {
 
     @State private var mascotName = "Nexi"
     @State private var llmProvider: LlmProviderKind = .claude
-    @State private var llmModel = "claude-sonnet-4-5"
+    @State private var llmModel = "claude-sonnet-5-5"
     @State private var decisionMode: DecisionMode = .hybrid
     @State private var layaEndpoint = "http://127.0.0.1:8787/v1/systemone"
     @State private var nexusmindEnabled = true
@@ -136,7 +136,7 @@ struct SettingsWindowView: View {
                 }
             }
             fieldRow("Modelo") {
-                TextField("claude-sonnet-4-5", text: $llmModel)
+                TextField("claude-sonnet-5-5", text: $llmModel)
                     .textFieldStyle(.roundedBorder)
             }
             secretRow("Claude API Key (ANTHROPIC_API_KEY)", configured: hasAnthropicKey, text: $anthropicKey, placeholder: "sk-ant-…")

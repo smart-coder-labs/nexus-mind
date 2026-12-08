@@ -394,6 +394,30 @@ impl LocalStore {
         Ok(())
     }
 
+    /// Most recent finished runs, newest first (chat history for the next run).
+    pub fn recent_agent_runs(&self, limit: usize) -> Result<Vec<AgentRunRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, created_at, updated_at, objective, status, route, steps_executed, tool_errors, state_json, final_reply
+             FROM agent_runs WHERE final_reply IS NOT NULL ORDER BY created_at DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| {
+            Ok(AgentRunRecord {
+                id: r.get(0)?,
+                created_at: parse_ts(r.get::<_, String>(1)?),
+                updated_at: parse_ts(r.get::<_, String>(2)?),
+                objective: r.get(3)?,
+                status: r.get(4)?,
+                route: r.get(5)?,
+                steps_executed: r.get::<_, i64>(6)? as u32,
+                tool_errors: r.get::<_, i64>(7)? as u32,
+                state_json: r.get(8)?,
+                final_reply: r.get(9)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub fn get_agent_run(&self, id: &str) -> Result<Option<AgentRunRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

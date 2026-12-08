@@ -32,6 +32,9 @@ pub struct AgentRunResult {
     pub steps_executed: u32,
     pub pending_approval: Option<PendingApproval>,
     pub completion_verdict: Option<String>,
+    /// Model that actually served this run (fast or complex tier).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,6 +45,9 @@ struct PersistedLoopState {
     pending_tool_call: Option<ToolCall>,
     remaining_tool_calls: Vec<ToolCall>,
     evidence: Vec<String>,
+    /// Pinned at start so a resumed run keeps its tier. `None` = configured fast model.
+    #[serde(default)]
+    model: Option<String>,
 }
 
 pub async fn start_agent_run(
@@ -99,6 +105,7 @@ pub async fn start_agent_run(
 
     let system_prompt = format!(
         "You are {mascot_name}, the autonomous desktop mascot for NexusMind on macOS.\n\
+         Earlier messages are your own conversation with this user on this Mac: answer follow-ups from them (files you created, paths, results) before anything else.\n\
          You can use tools to inspect and act on the computer safely. Always prefer structured Tier 1/2 tools (fs, shell, applescript, mcp) before visual UI actions.\n\
          When you complete a repeatable workflow or learn a durable user preference, call `skill_save` or `memory_store`.\n\
          Active app: {}.\n\
@@ -109,20 +116,35 @@ pub async fn start_agent_run(
         if context_snippets.is_empty() {
             String::new()
         } else {
-            format!("Relevant context:\n{}", context_snippets.join("\n"))
+            format!(
+                "Background notes from NexusMind (may be unrelated; the conversation above always wins):\n{}",
+                context_snippets.join("\n")
+            )
         }
     );
+
+    // Earlier turns of this chat, oldest first, so follow-ups ("¿y el PDF?") resolve
+    // against what this mascot actually did instead of remote memories.
+    let mut messages = conversation_history(state);
+    messages.push(AgentMessage::User {
+        text: safe_objective.clone(),
+    });
+
+    let model = {
+        let cfg = state.config.read().unwrap();
+        cfg.llm
+            .model_for(needs_complex_model(route.as_deref(), &safe_objective))
+    };
 
     let run_id = Uuid::new_v4().to_string();
     let loop_state = PersistedLoopState {
         system_prompt,
-        messages: vec![AgentMessage::User {
-            text: safe_objective.clone(),
-        }],
+        messages,
         active_app: active_app.map(str::to_string),
         pending_tool_call: None,
         remaining_tool_calls: Vec::new(),
         evidence: Vec::new(),
+        model: Some(model),
     };
 
     let now = Utc::now();
@@ -174,7 +196,7 @@ pub async fn resume_agent_run_after_approval(
                     record.steps_executed += 1;
                     loop_state
                         .evidence
-                        .push(format!("{}: {}", pending_tc.name, preview(&out, 200)));
+                        .push(evidence_line(&pending_tc, &out));
                     loop_state.messages.push(AgentMessage::ToolResult {
                         tool_call_id: pending_tc.id,
                         tool_name: pending_tc.name,
@@ -229,8 +251,23 @@ pub async fn resume_agent_run_after_approval(
 
 async fn drive_loop(
     state: &Arc<DaemonState>,
+    record: AgentRunRecord,
+    loop_state: PersistedLoopState,
+) -> Result<AgentRunResult> {
+    let model = loop_state
+        .model
+        .clone()
+        .unwrap_or_else(|| state.current_llm().model_name().to_string());
+    let mut result = drive_loop_inner(state, record, loop_state, &model).await?;
+    result.model = Some(model);
+    Ok(result)
+}
+
+async fn drive_loop_inner(
+    state: &Arc<DaemonState>,
     mut record: AgentRunRecord,
     mut loop_state: PersistedLoopState,
+    model: &str,
 ) -> Result<AgentRunResult> {
     if !state.current_llm().configured() {
         let key_env = state.config.read().unwrap().llm.api_key_env.clone();
@@ -250,6 +287,7 @@ async fn drive_loop(
             steps_executed: record.steps_executed,
             pending_approval: None,
             completion_verdict: None,
+            model: None,
         });
     }
 
@@ -270,6 +308,7 @@ async fn drive_loop(
                 steps_executed: record.steps_executed,
                 pending_approval: None,
                 completion_verdict: None,
+                model: None,
             });
         }
 
@@ -300,12 +339,13 @@ async fn drive_loop(
                 steps_executed: record.steps_executed,
                 pending_approval: None,
                 completion_verdict: Some("step_budget_reached".into()),
+                model: None,
             });
         }
 
         state.set_visual_state(MascotVisualState::Thinking);
         let tools = build_tool_catalog(state).await;
-        let llm = state.current_llm();
+        let llm = state.current_llm().with_model(model);
         let turn = llm
             .chat_turn(&loop_state.system_prompt, &loop_state.messages, &tools)
             .await?;
@@ -363,6 +403,7 @@ async fn drive_loop(
                 steps_executed: record.steps_executed,
                 pending_approval: None,
                 completion_verdict,
+                model: None,
             });
         }
 
@@ -421,7 +462,7 @@ async fn process_single_tool_call(
                     record.steps_executed += 1;
                     loop_state
                         .evidence
-                        .push(format!("{}: {}", tc.name, preview(&out, 200)));
+                        .push(evidence_line(&tc, &out));
                     let _ = state.store.record_outcome(
                         &proposed.summary,
                         &proposed.action_kind,
@@ -519,6 +560,7 @@ async fn process_single_tool_call(
                 steps_executed: record.steps_executed,
                 pending_approval: Some(approval),
                 completion_verdict: None,
+                model: None,
             }))
         }
         PolicyVerdict::Block { reason } => {
@@ -948,6 +990,96 @@ fn source_label(src: DecisionSource) -> &'static str {
     }
 }
 
+/// Tool name + arguments + output, so a later turn can recall *where* a file went.
+fn evidence_line(tc: &ToolCall, out: &str) -> String {
+    format!(
+        "{} {} -> {}",
+        tc.name,
+        preview(&tc.arguments.to_string(), 300),
+        preview(out, 200)
+    )
+}
+
+/// Last few finished runs as user/assistant pairs, oldest first.
+fn conversation_history(state: &DaemonState) -> Vec<AgentMessage> {
+    const HISTORY_TURNS: usize = 8;
+    let runs = state
+        .store
+        .recent_agent_runs(HISTORY_TURNS)
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for run in runs.into_iter().rev() {
+        let Some(reply) = run.final_reply.filter(|r| !r.trim().is_empty()) else {
+            continue;
+        };
+        let evidence = serde_json::from_str::<PersistedLoopState>(&run.state_json)
+            .map(|s| s.evidence)
+            .unwrap_or_default();
+        let text = if evidence.is_empty() {
+            reply
+        } else {
+            format!("{reply}\n\n[Actions I took: {}]", evidence.join(" | "))
+        };
+        out.push(AgentMessage::User {
+            text: run.objective,
+        });
+        out.push(AgentMessage::Assistant {
+            text,
+            tool_calls: Vec::new(),
+        });
+    }
+    out
+}
+
+/// Heavy work (apps, code, documents, designs) goes to the complex tier;
+/// chat and quick commands stay on the fast model.
+pub fn needs_complex_model(route: Option<&str>, objective: &str) -> bool {
+    if matches!(route, Some("coding_nexus_cli" | "ui_computer_use")) {
+        return true;
+    }
+    const HEAVY: &[&str] = &[
+        "app", "apps", "aplicacion", "aplicación", "aplicaciones", "codigo", "código", "code",
+        "programa", "programar", "refactor", "refactoriza", "repo", "repositorio", "bug",
+        "documento", "documentos", "document", "documents", "pdf", "docx", "word", "informe",
+        "reporte", "report", "presentacion", "presentación", "slides", "diapositivas", "excel",
+        "xlsx", "spreadsheet", "diseño", "diseños", "diseno", "design", "designs", "mockup",
+        "logo", "landing", "website", "web", "pagina", "página", "prototipo", "prototype",
+    ];
+    objective
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| HEAVY.contains(&w))
+}
+
 fn preview(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
+}
+
+#[cfg(test)]
+mod model_tier_tests {
+    use super::needs_complex_model;
+    use crate::config::{LlmConfig, LlmProviderKind};
+
+    #[test]
+    fn heavy_work_escalates_and_chat_stays_fast() {
+        assert!(needs_complex_model(None, "Créame un PDF con el resumen"));
+        assert!(needs_complex_model(None, "trabaja sobre la app de pagos"));
+        assert!(needs_complex_model(None, "hazme un diseño para la landing"));
+        assert!(needs_complex_model(Some("coding_nexus_cli"), "arregla esto"));
+        assert!(!needs_complex_model(None, "hola, ¿qué hora es?"));
+        assert!(!needs_complex_model(Some("direct_os_tool"), "happy apple")); // whole words only
+    }
+
+    #[test]
+    fn complex_tier_follows_provider() {
+        let mut cfg = LlmConfig::default();
+        assert_eq!(cfg.model_for(false), "claude-sonnet-5-5");
+        assert_eq!(cfg.model_for(true), "claude-opus-5-5");
+        cfg.provider = LlmProviderKind::Gemini;
+        assert_eq!(cfg.model_for(true), "gemini-2.5-pro");
+        cfg.provider = LlmProviderKind::OpenAi;
+        assert_eq!(cfg.model_for(true), "gpt-6.2-astra");
+        cfg.complex_model = Some("custom-big".into());
+        assert_eq!(cfg.model_for(true), "custom-big");
+    }
 }
