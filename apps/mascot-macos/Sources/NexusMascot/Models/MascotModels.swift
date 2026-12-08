@@ -196,9 +196,9 @@ enum LlmProviderKind: String, Codable, CaseIterable, Identifiable {
 
     var defaultModel: String {
         switch self {
-        case .claude: return "claude-sonnet-4-5"
-        case .gemini: return "gemini-2.5-pro"
-        case .openAi: return "gpt-4.1"
+        case .claude: return "claude-sonnet-5-5"
+        case .gemini: return "gemini-2.5-flash"
+        case .openAi: return "gpt-6.2-sol"
         }
     }
 }

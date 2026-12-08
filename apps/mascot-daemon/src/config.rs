@@ -336,10 +336,45 @@ pub struct LlmConfig {
     pub api_key_override: Option<String>,
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
+    /// Model for heavy tasks (apps, documents, designs). `None` = provider default.
+    #[serde(default)]
+    pub complex_model: Option<String>,
 }
 
 fn default_llm_model() -> String {
-    "claude-sonnet-4-5".into()
+    "claude-sonnet-5-5".into()
+}
+
+impl LlmProviderKind {
+    /// Model used for chat and simple commands.
+    pub fn fast_model(self) -> &'static str {
+        match self {
+            LlmProviderKind::Claude => "claude-sonnet-5-5",
+            LlmProviderKind::Gemini => "gemini-2.5-flash",
+            LlmProviderKind::OpenAi => "gpt-6.2-sol",
+        }
+    }
+
+    /// Frontier model the mascot escalates to for complex work.
+    pub fn complex_model(self) -> &'static str {
+        match self {
+            LlmProviderKind::Claude => "claude-opus-5-5",
+            LlmProviderKind::Gemini => "gemini-2.5-pro",
+            LlmProviderKind::OpenAi => "gpt-6.2-astra",
+        }
+    }
+}
+
+impl LlmConfig {
+    pub fn model_for(&self, complex: bool) -> String {
+        if !complex {
+            return self.model.clone();
+        }
+        self.complex_model
+            .clone()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| self.provider.complex_model().to_string())
+    }
 }
 fn default_llm_key_env() -> String {
     "ANTHROPIC_API_KEY".into()
@@ -357,6 +392,7 @@ impl Default for LlmConfig {
             base_url: None,
             api_key_override: None,
             max_tokens: default_max_tokens(),
+            complex_model: None,
         }
     }
 }
