@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension};
 /// the failures were indistinguishable from a real regression. There is now one
 /// place to change and one test, `run_all_ends_on_the_latest_user_version`,
 /// that fails if this and the last migration disagree.
-pub const LATEST_USER_VERSION: i32 = 123;
+pub const LATEST_USER_VERSION: i32 = 124;
 
 /// Entry point called by main.rs. Runs all migrations in order.
 pub fn run_all(conn: &Connection) -> Result<()> {
@@ -126,6 +126,7 @@ pub fn run_all(conn: &Connection) -> Result<()> {
     run_v121(conn)?;
     run_v122(conn)?;
     run_v123(conn)?;
+    run_v124(conn)?;
     // Chunks restored from a backup or written by a pre-v82 binary have no
     // lexical rows; a count mismatch triggers a rebuild.
     crate::retrieval::lexical::ensure_index(conn)?;
@@ -292,6 +293,152 @@ pub fn run_v113(conn: &Connection) -> Result<()> {
 
         PRAGMA foreign_keys = ON;
         PRAGMA user_version = 113;
+        ",
+    )?;
+    Ok(())
+}
+
+/// Migration v124: business automations. Allows the `business_automation`
+/// template, the `weekly` schedule kind and the connector kinds it uses
+/// (gmail, whatsapp_kapso, twenty_crm, doblesaque_backoffice, resend), and adds
+/// the approval queue for the actions its agents propose. The three CHECKs
+/// need table rebuilds (same pattern as run_v70/run_v117: ids are preserved so
+/// inbound foreign keys stay valid). All of it runs in one transaction.
+pub fn run_v124(conn: &Connection) -> Result<()> {
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version >= 124 {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "
+        PRAGMA foreign_keys = OFF;
+        BEGIN;
+
+        CREATE TABLE autonomous_agent_definitions_new (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            description TEXT,
+            template_key TEXT NOT NULL CHECK(template_key IN ('qa','github_issue_resolver','github_pr_reviewer','lead_generation','judge','ai_content_manager','security_scan','security_dast','product_strategist','ux_review','domain_research','error_audit','business_automation')),
+            template_version INTEGER NOT NULL CHECK(template_version > 0),
+            status TEXT NOT NULL DEFAULT 'disabled' CHECK(status IN ('disabled','enabled','archived')),
+            current_revision INTEGER NOT NULL DEFAULT 1 CHECK(current_revision > 0),
+            created_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, name)
+        );
+        INSERT INTO autonomous_agent_definitions_new
+            (id,org_id,name,description,template_key,template_version,status,current_revision,created_by,created_at,updated_at)
+        SELECT id,org_id,name,description,template_key,template_version,status,current_revision,created_by,created_at,updated_at
+        FROM autonomous_agent_definitions;
+        DROP TABLE autonomous_agent_definitions;
+        ALTER TABLE autonomous_agent_definitions_new RENAME TO autonomous_agent_definitions;
+        CREATE INDEX IF NOT EXISTS idx_autonomous_agent_definitions_org_status
+            ON autonomous_agent_definitions(org_id, status);
+
+        CREATE TABLE autonomous_agent_schedules_new (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            definition_id TEXT NOT NULL REFERENCES autonomous_agent_definitions(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK(kind IN ('manual','daily','interval','weekly')),
+            expression TEXT,
+            timezone TEXT NOT NULL DEFAULT 'UTC',
+            misfire_policy TEXT NOT NULL DEFAULT 'run_once' CHECK(misfire_policy IN ('run_once','skip')),
+            next_run_at TEXT,
+            enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(definition_id)
+        );
+        INSERT INTO autonomous_agent_schedules_new
+            (id,org_id,definition_id,kind,expression,timezone,misfire_policy,next_run_at,enabled,created_at,updated_at)
+        SELECT id,org_id,definition_id,kind,expression,timezone,misfire_policy,next_run_at,enabled,created_at,updated_at
+        FROM autonomous_agent_schedules;
+        DROP TABLE autonomous_agent_schedules;
+        ALTER TABLE autonomous_agent_schedules_new RENAME TO autonomous_agent_schedules;
+        CREATE INDEX IF NOT EXISTS idx_autonomous_agent_schedules_due
+            ON autonomous_agent_schedules(enabled, next_run_at);
+
+        DROP TRIGGER IF EXISTS autonomous_github_delivery_connector_scope;
+        CREATE TABLE autonomous_agent_connectors_new (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK(kind IN ('github_app','slack','target_secret','linkedin','gmail','whatsapp_kapso','twenty_crm','doblesaque_backoffice','resend')),
+            name TEXT NOT NULL,
+            secret_ciphertext TEXT,
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            scopes_json TEXT NOT NULL DEFAULT '[]',
+            health TEXT NOT NULL DEFAULT 'unknown' CHECK(health IN ('unknown','ready','degraded','revoked')),
+            revocation_generation INTEGER NOT NULL DEFAULT 1 CHECK(revocation_generation > 0),
+            created_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, kind, name)
+        );
+        INSERT INTO autonomous_agent_connectors_new
+            (id,org_id,kind,name,secret_ciphertext,metadata_json,scopes_json,health,revocation_generation,created_by,created_at,updated_at)
+        SELECT id,org_id,kind,name,secret_ciphertext,metadata_json,scopes_json,health,revocation_generation,created_by,created_at,updated_at
+        FROM autonomous_agent_connectors;
+        DROP TABLE autonomous_agent_connectors;
+        ALTER TABLE autonomous_agent_connectors_new RENAME TO autonomous_agent_connectors;
+        CREATE TRIGGER IF NOT EXISTS autonomous_github_delivery_connector_scope
+        BEFORE INSERT ON autonomous_github_deliveries
+        WHEN NOT EXISTS(
+            SELECT 1 FROM autonomous_agent_connectors connector
+            WHERE connector.id=NEW.connector_id AND connector.org_id=NEW.org_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'github delivery connector must belong to organization');
+        END;
+
+        CREATE TABLE IF NOT EXISTS autonomous_agent_actions (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            definition_id TEXT NOT NULL REFERENCES autonomous_agent_definitions(id) ON DELETE CASCADE,
+            run_id TEXT,
+            recipe TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('email_draft','whatsapp_draft','crm_update','report')),
+            title TEXT NOT NULL,
+            rationale TEXT NOT NULL DEFAULT '',
+            payload_json TEXT NOT NULL,
+            approved_payload_json TEXT,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','executing','done','failed','rejected')),
+            idempotency_key TEXT NOT NULL,
+            auto_policy TEXT,
+            decided_by TEXT,
+            decided_at TEXT,
+            decision_note TEXT,
+            external_id TEXT,
+            error_code TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, idempotency_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_autonomous_agent_actions_org_status
+            ON autonomous_agent_actions(org_id, status, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS autonomous_agent_action_events (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            action_id TEXT NOT NULL REFERENCES autonomous_agent_actions(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            detail_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_autonomous_agent_action_events_action
+            ON autonomous_agent_action_events(action_id, created_at);
+        CREATE TRIGGER IF NOT EXISTS autonomous_agent_action_events_no_update
+        BEFORE UPDATE ON autonomous_agent_action_events
+        BEGIN
+            SELECT RAISE(ABORT, 'action events are append-only');
+        END;
+
+        PRAGMA user_version = 124;
+        COMMIT;
+        PRAGMA foreign_keys = ON;
         ",
     )?;
     Ok(())
