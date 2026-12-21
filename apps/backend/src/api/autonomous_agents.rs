@@ -58,6 +58,14 @@ fn store_error(value: anyhow::Error) -> (StatusCode, Json<ApiError>) {
         | "interval_too_short"
         | "invalid_timezone"
         | "invalid_daily_time"
+        | "invalid_weekly_expression"
+        | "unknown_recipe"
+        | "invalid_org_profile"
+        | "recipe_not_available_for_profile"
+        | "auto_reply_not_supported"
+        | "invalid_recipe_inputs"
+        | "invalid_baseline"
+        | "invalid_business_connector"
         | "invalid_misfire_policy"
         | "invalid_executor"
         | "invalid_agent_model"
@@ -86,6 +94,9 @@ fn store_error(value: anyhow::Error) -> (StatusCode, Json<ApiError>) {
         | "component_content_too_large" | "nexus_runtime_credentials_require_provider"
         | "runtime_mcp_credentials_require_sandbox_proxy" => (StatusCode::UNPROCESSABLE_ENTITY, message.as_str()),
         "invalid_connector_kind"
+        | "gmail_requires_oauth"
+        | "invalid_connector_url"
+        | "insufficient_connector_scopes"
         | "invalid_connector"
         | "invalid_connector_secret"
         | "connector_binding_requires_new_secret" => {
@@ -438,6 +449,34 @@ pub fn managed_templates() -> Vec<AutonomousAgentTemplate> {
                 "record_drafts".into(),
                 "deliver".into(),
                 "auto_publish".into(),
+            ],
+        },
+        AutonomousAgentTemplate {
+            key: "business_automation".into(),
+            version: 1,
+            name: "Automatización de negocio".into(),
+            description: "Runs one recipe of the guide «12 automatizaciones de IA para dueños y gerentes» (invoices, month close, lead scoring, outreach, WhatsApp FAQ, Monday report…) over read-only snapshots of the org's Gmail, WhatsApp (Kapso), Twenty CRM or DobleSaque backoffice. Everything that would leave the company becomes a pending action a person approves.".into(),
+            capabilities: vec!["connector:read".into(), "finding:write".into(), "action:propose".into()],
+            default_budgets: serde_json::json!({"wall_time_seconds": 900, "max_attempts": 1, "max_cost_usd": 3, "max_definition_concurrency": 1, "max_organization_concurrency": 4}),
+            config_schema: serde_json::json!({
+                "recipe":{"type":"string","required":true,"description":"Recipe key from GET /v1/business-automations/recipes"},
+                "org_profile":{"enum":["doblesaque","smartcoderlabs","generic"],"default":"generic","description":"Adapts the recipe and the copy rules to the company"},
+                "connectors":{"type":"object","description":"{connector kind: connector id} of this org"},
+                "inputs":{"type":"object","description":"The recipe's inputs"},
+                "baseline":{"type":"object","description":"{kpi key: number} measured before enabling"},
+                "approval_required":{"const":true,"description":"Always true: outward actions wait for a person"},
+                "auto_deliver_reports":{"type":"boolean","default":false,"description":"Internal reports go to the admins' Slack/email without approval (recipes 10-12)"},
+                "whatsapp_auto_reply_faq":{"type":"boolean","default":false,"description":"Recipe 8 only: FAQ-only WhatsApp replies are sent without approval"},
+                "knowledge_project":{"type":"string","description":"NexusMind project whose memories are the org knowledge"},
+                "backoffice_tools":{"type":"array","items":{"type":"string"},"description":"Read-only DobleSaque backoffice MCP tools read before each run"},
+                "instructions_extra":{"type":"string","description":"Optional guidance; cannot expand scope"}
+            }),
+            workflow: vec![
+                "read_snapshots".into(),
+                "apply_recipe".into(),
+                "record_findings".into(),
+                "propose_actions".into(),
+                "await_approval".into(),
             ],
         },
     ]
