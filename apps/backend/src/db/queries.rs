@@ -16743,6 +16743,8 @@ fn autonomous_agent_capabilities(template_key: &str) -> Result<Vec<String>> {
         "error_audit" => vec!["repository:read"],
         "ux_review" => vec!["repository:read", "finding:write", "delivery:write"],
         "security_dast" => vec!["scan:active", "finding:write", "delivery:write"],
+        // Reads connector snapshots the worker takes; proposes actions a person approves.
+        "business_automation" => vec!["connector:read", "finding:write", "action:propose"],
         _ => anyhow::bail!("invalid_template"),
     };
     Ok(capabilities.into_iter().map(str::to_string).collect())
@@ -16958,8 +16960,15 @@ pub fn create_autonomous_agent_definition(
     if !req.config.is_object() || !req.budgets.is_object() {
         anyhow::bail!("invalid_configuration");
     }
-    validate_autonomous_executor(&req.config, &req.template_key)?;
-    let runtime_config = crate::automation::agent_runtime::prepare_config(conn, org_id, user_id, &req.config)?;
+    let business_config;
+    let config = if req.template_key == crate::automation::business::TEMPLATE_KEY {
+        business_config = crate::automation::business::normalize_config(conn, org_id, &req.config)?;
+        &business_config
+    } else {
+        &req.config
+    };
+    validate_autonomous_executor(config, &req.template_key)?;
+    let runtime_config = crate::automation::agent_runtime::prepare_config(conn, org_id, user_id, config)?;
     let capabilities = autonomous_agent_capabilities(&req.template_key)?;
     let definition_id = Uuid::new_v4().to_string();
     let revision_id = Uuid::new_v4().to_string();
@@ -17015,6 +17024,13 @@ pub fn update_autonomous_agent_definition(
     if !config.is_object() || !budgets.is_object() {
         anyhow::bail!("invalid_configuration");
     }
+    let business_config;
+    let config = if current.definition.template_key == crate::automation::business::TEMPLATE_KEY {
+        business_config = crate::automation::business::normalize_config(conn, org_id, config)?;
+        &business_config
+    } else {
+        config
+    };
     validate_autonomous_executor(config, &current.definition.template_key)?;
     let prepared_config = crate::automation::agent_runtime::prepare_config(conn, org_id, user_id, config)?;
     let config = &prepared_config;
@@ -17094,6 +17110,9 @@ pub fn validate_autonomous_agent_definition(
         }
     }
     match current.definition.template_key.as_str() {
+        "business_automation" => {
+            errors.extend(crate::automation::business::validation_errors(&current.revision.config));
+        }
         "qa" => {
             if let Some(value) = current.revision.config.get("project_id") {
                 if let Some(project_id) = value.as_str().filter(|value| !value.trim().is_empty()) {
@@ -18693,9 +18712,12 @@ pub fn put_autonomous_agent_connector(
     user_id: &str,
     req: &PutAutonomousAgentConnectorRequest,
 ) -> Result<AutonomousAgentConnector> {
-    if !matches!(req.kind.as_str(), "github_app" | "slack" | "target_secret") {
+    if !matches!(req.kind.as_str(), "github_app" | "slack" | "target_secret")
+        && !crate::automation::business::connectors::NEW_CONNECTOR_KINDS.contains(&req.kind.as_str())
+    {
         anyhow::bail!("invalid_connector_kind");
     }
+    crate::automation::business::connectors::validate(&req.kind, &req.metadata, req.secret.as_deref())?;
     if req.name.trim().is_empty() || !req.metadata.is_object() {
         anyhow::bail!("invalid_connector");
     }
