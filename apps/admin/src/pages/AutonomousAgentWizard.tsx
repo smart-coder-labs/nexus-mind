@@ -46,6 +46,8 @@ import { AgentRuntimeEditor, runtimeKinds } from './factory/AgentRuntimeEditor'
 import type { AgentRuntimeConfig } from '../types'
 import { TaskExecutorSelect, type TaskExecutor } from './factory/agents/TaskExecutorSelect'
 
+import { WEEKLY_EXPRESSION } from './factory/business/schedule'
+
 /**
  * Guided create/edit wizard for autonomous agents.
  *
@@ -1039,6 +1041,7 @@ function validateStep(id: StepId, state: FormState): boolean {
         return state.template !== 'judge' || state.triggerWorkflow.trim().length > 0
       if (state.scheduleKind === 'interval')
         return intervalToMinutes(state.scheduleExpression, state.scheduleUnit) >= 15
+      if (state.scheduleKind === 'weekly') return WEEKLY_EXPRESSION.test(state.scheduleExpression.trim())
       return state.scheduleExpression.trim().length > 0
     case 'review':
       return state.name.trim().length > 0
@@ -2532,11 +2535,14 @@ function StepSchedule({
                 set('scheduleExpression', '2')
               if (value === 'daily' && !/^\d{1,2}:\d{2}$/.test(state.scheduleExpression.trim()))
                 set('scheduleExpression', '06:00')
+              if (value === 'weekly' && !WEEKLY_EXPRESSION.test(state.scheduleExpression.trim()))
+                set('scheduleExpression', 'MON 07:00')
             }}
           >
             <option value="manual">Manual only</option>
             {githubEvent && <option value="event">On GitHub event</option>}
             <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
             <option value="interval">Interval</option>
           </NativeSelect>
         </Field>
@@ -2571,13 +2577,16 @@ function StepSchedule({
             </div>
           </Field>
         ) : (
-          <Field label="Time (HH:MM)">
+          <Field
+            label={state.scheduleKind === 'weekly' ? 'Days and time (MON,THU 07:00)' : 'Time (HH:MM)'}
+            hint={state.scheduleKind === 'weekly' && !WEEKLY_EXPRESSION.test(state.scheduleExpression.trim()) ? 'Use MON TUE WED THU FRI SAT SUN, commas between days, then HH:MM.' : undefined}
+          >
             <Input
               inputSize="sm"
               disabled={manual}
               value={state.scheduleExpression}
               onChange={(event) => set('scheduleExpression', event.target.value)}
-              placeholder="06:00"
+              placeholder={state.scheduleKind === 'weekly' ? 'MON 07:00' : '06:00'}
             />
           </Field>
         )}

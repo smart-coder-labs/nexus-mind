@@ -8,7 +8,7 @@ const ONLY_CONTEXT_KEPT = [
   '/clients', '/projects', '/code', '/users', '/roles', '/settings',
 ]
 const ONLY_CONTEXT_HIDDEN = [
-  '/usage', '/collections', '/sessions', '/tasks', '/sdd', '/harnesses', '/factory', '/factory/runs', '/factory/findings', '/factory/templates', '/factory/inbox', '/factory/intake', '/factory/policies', '/factory/decision-model', '/factory/settings',
+  '/usage', '/collections', '/sessions', '/tasks', '/sdd', '/harnesses', '/factory', '/factory/runs', '/factory/findings', '/factory/templates', '/factory/inbox', '/factory/business', '/factory/approvals', '/factory/intake', '/factory/policies', '/factory/decision-model', '/factory/settings',
   '/api-keys', '/agents', '/policies', '/webhooks', '/audit', '/backups',
 ]
 

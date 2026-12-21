@@ -67,6 +67,8 @@ const ONLY_CONTEXT_HIDDEN: readonly string[] = [
   '/factory/findings',
   '/factory/templates',
   '/factory/inbox',
+  '/factory/business',
+  '/factory/approvals',
   '/factory/intake',
   '/factory/policies',
   '/factory/decision-model',

@@ -2009,6 +2009,31 @@ export class NexusMindClient {
   getAutonomousAgentMetrics(): Promise<AutonomousAgentMetrics> {
     return this.request('/v1/autonomous-agents/metrics')
   }
+  // ---- Business automations ----
+  listBusinessRecipes(): Promise<import('../types').BusinessRecipeCatalog> {
+    return this.request('/v1/business-automations/recipes')
+  }
+  gmailAuthorize(): Promise<{ url: string }> {
+    return this.request('/v1/business-automations/gmail/authorize')
+  }
+  testAutonomousAgentConnector(id: string): Promise<import('../types').ConnectorTestResult> {
+    return this.request(`/v1/autonomous-agent-connectors/${encodeURIComponent(id)}/test`, { method: 'POST' })
+  }
+  listBusinessActions(status?: import('../types').BusinessActionStatus): Promise<import('../types').BusinessAction[]> {
+    return this.request(`/v1/autonomous-agent-actions${status ? `?status=${encodeURIComponent(status)}` : ''}`)
+  }
+  getBusinessActionsSummary(): Promise<{ pending: number }> {
+    return this.request('/v1/autonomous-agent-actions/summary')
+  }
+  getBusinessAction(id: string): Promise<{ action: import('../types').BusinessAction; events: import('../types').BusinessActionEvent[] }> {
+    return this.request(`/v1/autonomous-agent-actions/${encodeURIComponent(id)}`)
+  }
+  approveBusinessAction(id: string, body: { payload?: Record<string, unknown>; note?: string } = {}): Promise<import('../types').BusinessAction> {
+    return this.request(`/v1/autonomous-agent-actions/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(body) })
+  }
+  rejectBusinessAction(id: string, note?: string): Promise<import('../types').BusinessAction> {
+    return this.request(`/v1/autonomous-agent-actions/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(note ? { note } : {}) })
+  }
 }
 
 export function createClient(): NexusMindClient {

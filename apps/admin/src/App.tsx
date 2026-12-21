@@ -29,6 +29,8 @@ const FactoryInputs = lazy(() => import('./pages/factory/FactoryInputs'))
 const FactoryConfiguration = lazy(() => import('./pages/factory/FactoryConfiguration'))
 const FactoryLaboratory = lazy(() => import('./pages/factory/FactoryLaboratory'))
 const FactoryDigest = lazy(() => import('./pages/FactoryDigest'))
+const BusinessAutomations = lazy(() => import('./pages/factory/business/BusinessAutomations'))
+const BusinessApprovals = lazy(() => import('./pages/factory/business/Approvals'))
 const Policies = lazy(() => import('./pages/Policies'))
 const Conventions = lazy(() => import('./pages/Conventions'))
 const Monitoring = lazy(() => import('./pages/Monitoring'))
@@ -205,6 +207,22 @@ function AppRoutes() {
                   element={
                     <MaybeDisabled href="/factory/templates">
                       <AutonomousAgents section="templates" />
+                    </MaybeDisabled>
+                  }
+                />
+                <Route
+                  path="/factory/business"
+                  element={
+                    <MaybeDisabled href="/factory/business">
+                      <BusinessAutomations />
+                    </MaybeDisabled>
+                  }
+                />
+                <Route
+                  path="/factory/approvals"
+                  element={
+                    <MaybeDisabled href="/factory/approvals">
+                      <BusinessApprovals />
                     </MaybeDisabled>
                   }
                 />
