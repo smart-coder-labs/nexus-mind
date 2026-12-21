@@ -20,15 +20,30 @@ pub const CONNECTOR_KINDS: [&str; 6] = [
 ];
 
 /// Kinds added by this feature (the `slack` kind already existed).
-pub const NEW_CONNECTOR_KINDS: [&str; 5] =
-    ["gmail", "whatsapp_kapso", "twenty_crm", "doblesaque_backoffice", "resend"];
+pub const NEW_CONNECTOR_KINDS: [&str; 5] = [
+    "gmail",
+    "whatsapp_kapso",
+    "twenty_crm",
+    "doblesaque_backoffice",
+    "resend",
+];
 
 pub const KAPSO_BASE: &str = "https://api.kapso.ai/meta/whatsapp/v24.0";
 pub const GMAIL_BASE: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const MAX_SOURCE_BYTES: usize = 60_000;
 const READ_ONLY_PREFIXES: [&str; 12] = [
-    "list_", "get_", "ver_", "listar_", "consultar_", "buscar_", "resumen_", "kpis_",
-    "estado_", "informe_", "search_", "read_",
+    "list_",
+    "get_",
+    "ver_",
+    "listar_",
+    "consultar_",
+    "buscar_",
+    "resumen_",
+    "kpis_",
+    "estado_",
+    "informe_",
+    "search_",
+    "read_",
 ];
 
 /// What the admin UI shows for each kind: how to connect it and what to paste.
@@ -53,7 +68,11 @@ pub fn kind_catalog() -> Value {
 }
 
 fn str_field<'a>(metadata: &'a Value, key: &str) -> Option<&'a str> {
-    metadata.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty())
+    metadata
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
 }
 
 /// A public `https` URL whose host passes the egress host rules.
@@ -92,7 +111,9 @@ pub fn validate(kind: &str, metadata: &Value, secret: Option<&str>) -> Result<()
         // Gmail is connected only through Google's consent screen, never pasted.
         "gmail" => anyhow::bail!("gmail_requires_oauth"),
         "whatsapp_kapso" => {
-            if !str_field(metadata, "phone_number_id").is_some_and(|id| id.chars().all(|c| c.is_ascii_digit()) && (5..=30).contains(&id.len())) {
+            if !str_field(metadata, "phone_number_id").is_some_and(|id| {
+                id.chars().all(|c| c.is_ascii_digit()) && (5..=30).contains(&id.len())
+            }) {
                 anyhow::bail!("invalid_connector");
             }
         }
@@ -119,12 +140,21 @@ pub fn validate(kind: &str, metadata: &Value, secret: Option<&str>) -> Result<()
 /// so a sandboxed executor can reach them through the proxy.
 pub fn hosts_for(kind: &str, metadata: &Value) -> Vec<String> {
     let mut hosts: Vec<String> = match kind {
-        "gmail" => vec!["gmail.googleapis.com".into(), "oauth2.googleapis.com".into()],
+        "gmail" => vec![
+            "gmail.googleapis.com".into(),
+            "oauth2.googleapis.com".into(),
+        ],
         "whatsapp_kapso" => vec!["api.kapso.ai".into()],
         "resend" => vec!["api.resend.com".into()],
         "slack" => vec!["hooks.slack.com".into()],
-        "twenty_crm" => str_field(metadata, "api_url").and_then(|url| https_host(url).ok()).into_iter().collect(),
-        "doblesaque_backoffice" => str_field(metadata, "mcp_url").and_then(|url| https_host(url).ok()).into_iter().collect(),
+        "twenty_crm" => str_field(metadata, "api_url")
+            .and_then(|url| https_host(url).ok())
+            .into_iter()
+            .collect(),
+        "doblesaque_backoffice" => str_field(metadata, "mcp_url")
+            .and_then(|url| https_host(url).ok())
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     };
     hosts.dedup();
@@ -188,7 +218,10 @@ async fn checked(response: reqwest::Response, code: &str) -> Result<Value> {
 }
 
 fn twenty_base(metadata: &Value) -> String {
-    str_field(metadata, "api_url").unwrap_or("").trim_end_matches('/').to_string()
+    str_field(metadata, "api_url")
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_string()
 }
 
 /// "Probar conexión": one cheap read per kind. Returns what the UI shows.
@@ -197,18 +230,44 @@ pub async fn test_connection(kind: &str, metadata: &Value, secret: &str) -> Resu
     match kind {
         "gmail" => {
             let token = super::gmail::bundle_access_token(secret)?;
-            let profile = checked(client.get(format!("{GMAIL_BASE}/profile")).bearer_auth(token).send().await?, "gmail").await?;
-            Ok(json!({"ok":true,"detail":format!("Conectado como {}", profile.get("emailAddress").and_then(Value::as_str).unwrap_or("(sin correo)"))}))
+            let profile = checked(
+                client
+                    .get(format!("{GMAIL_BASE}/profile"))
+                    .bearer_auth(token)
+                    .send()
+                    .await?,
+                "gmail",
+            )
+            .await?;
+            Ok(
+                json!({"ok":true,"detail":format!("Conectado como {}", profile.get("emailAddress").and_then(Value::as_str).unwrap_or("(sin correo)"))}),
+            )
         }
         "whatsapp_kapso" => {
             let id = str_field(metadata, "phone_number_id").unwrap_or("");
-            checked(client.get(format!("{KAPSO_BASE}/{id}/messages?limit=1")).header("X-API-Key", secret).send().await?, "kapso").await?;
+            checked(
+                client
+                    .get(format!("{KAPSO_BASE}/{id}/messages?limit=1"))
+                    .header("X-API-Key", secret)
+                    .send()
+                    .await?,
+                "kapso",
+            )
+            .await?;
             Ok(json!({"ok":true,"detail":"Kapso respondió y el número está disponible."}))
         }
         "twenty_crm" => {
             let base = twenty_base(metadata);
             ensure_public(&base).await?;
-            checked(client.get(format!("{base}/rest/companies?limit=1")).bearer_auth(secret).send().await?, "twenty").await?;
+            checked(
+                client
+                    .get(format!("{base}/rest/companies?limit=1"))
+                    .bearer_auth(secret)
+                    .send()
+                    .await?,
+                "twenty",
+            )
+            .await?;
             Ok(json!({"ok":true,"detail":"Twenty respondió: el CRM está conectado."}))
         }
         "doblesaque_backoffice" => {
@@ -216,10 +275,16 @@ pub async fn test_connection(kind: &str, metadata: &Value, secret: &str) -> Resu
             ensure_public(url).await?;
             let mut session = Mcp::connect(url, secret).await?;
             let tools = session.read_only_tools().await?;
-            Ok(json!({"ok":true,"detail":format!("Backoffice conectado: {} herramientas de solo lectura.", tools.len()),"read_only_tools":tools}))
+            Ok(
+                json!({"ok":true,"detail":format!("Backoffice conectado: {} herramientas de solo lectura.", tools.len()),"read_only_tools":tools}),
+            )
         }
         "resend" => {
-            let response = client.get("https://api.resend.com/domains").bearer_auth(secret).send().await?;
+            let response = client
+                .get("https://api.resend.com/domains")
+                .bearer_auth(secret)
+                .send()
+                .await?;
             // A send-only key cannot list domains; Resend answers 401 with
             // `restricted_api_key`, which still proves the key exists.
             let status = response.status();
@@ -232,7 +297,9 @@ pub async fn test_connection(kind: &str, metadata: &Value, secret: &str) -> Resu
         }
         "slack" => {
             crate::automation::connectors::validate_slack_webhook(secret)?;
-            Ok(json!({"ok":true,"detail":"El webhook de Slack tiene el formato correcto (no enviamos mensajes de prueba)."}))
+            Ok(
+                json!({"ok":true,"detail":"El webhook de Slack tiene el formato correcto (no enviamos mensajes de prueba)."}),
+            )
         }
         _ => anyhow::bail!("invalid_connector_kind"),
     }
@@ -258,9 +325,16 @@ fn parse_rpc(body: &str, id: i64) -> Option<Value> {
 
 impl Mcp {
     pub async fn connect(url: &str, key: &str) -> Result<Self> {
-        let mut mcp = Self { url: url.to_string(), key: key.to_string(), session: None, next_id: 0 };
+        let mut mcp = Self {
+            url: url.to_string(),
+            key: key.to_string(),
+            session: None,
+            next_id: 0,
+        };
         mcp.request("initialize", json!({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"nexusmind-business-automations","version":"1"}})).await?;
-        let _ = mcp.post(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await;
+        let _ = mcp
+            .post(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .await;
         Ok(mcp)
     }
 
@@ -284,7 +358,9 @@ impl Mcp {
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.next_id += 1;
         let id = self.next_id;
-        let (headers, body) = self.post(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})).await?;
+        let (headers, body) = self
+            .post(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .await?;
         if let Some(session) = headers.get("mcp-session-id").and_then(|v| v.to_str().ok()) {
             self.session = Some(session.to_string());
         }
@@ -311,19 +387,34 @@ impl Mcp {
 }
 
 pub fn is_read_only_tool(tool: &Value) -> bool {
-    if tool.pointer("/annotations/readOnlyHint").and_then(Value::as_bool) == Some(true) {
+    if tool
+        .pointer("/annotations/readOnlyHint")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
         return true;
     }
-    if tool.pointer("/annotations/destructiveHint").and_then(Value::as_bool) == Some(true) {
+    if tool
+        .pointer("/annotations/destructiveHint")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
         return false;
     }
     tool.get("name")
         .and_then(Value::as_str)
-        .is_some_and(|name| READ_ONLY_PREFIXES.iter().any(|prefix| name.starts_with(prefix)))
+        .is_some_and(|name| {
+            READ_ONLY_PREFIXES
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        })
 }
 
 fn read_number(spec: &Value, key: &str, default: u64, max: u64) -> u64 {
-    spec.get(key).and_then(Value::as_u64).unwrap_or(default).clamp(1, max)
+    spec.get(key)
+        .and_then(Value::as_u64)
+        .unwrap_or(default)
+        .clamp(1, max)
 }
 
 /// Gmail search for a read: the recipe's fixed query or the agent's input.
@@ -339,39 +430,74 @@ pub fn gmail_query(spec: &Value, inputs: &Value) -> Option<String> {
 }
 
 /// One bounded, read-only snapshot of a connector for a run.
-pub async fn read_source(kind: &str, metadata: &Value, secret: &str, spec: &Value, inputs: &Value, config: &Value) -> Result<Value> {
+pub async fn read_source(
+    kind: &str,
+    metadata: &Value,
+    secret: &str,
+    spec: &Value,
+    inputs: &Value,
+    config: &Value,
+) -> Result<Value> {
     let client = http();
     match kind {
         "gmail" => {
             let token = super::gmail::bundle_access_token(secret)?;
             let query = gmail_query(spec, inputs).unwrap_or_else(|| "newer_than:2d".into());
             let max = read_number(spec, "max_messages", 20, 40);
-            super::gmail::read_messages(&client, &token, &query, max).await.map(|messages| json!({"query":query,"messages":messages}))
+            super::gmail::read_messages(&client, &token, &query, max)
+                .await
+                .map(|messages| json!({"query":query,"messages":messages}))
         }
         "whatsapp_kapso" => {
             let id = str_field(metadata, "phone_number_id").unwrap_or("");
             let limit = read_number(spec, "limit", 30, 60);
             let url = format!("{KAPSO_BASE}/{id}/messages?limit={limit}&fields=kapso(direction,contact_name,whatsapp_conversation_id)");
-            let value = checked(client.get(url).header("X-API-Key", secret).send().await?, "kapso").await?;
-            Ok(cap(json!({"messages": value.get("data").cloned().unwrap_or(value)})))
+            let value = checked(
+                client.get(url).header("X-API-Key", secret).send().await?,
+                "kapso",
+            )
+            .await?;
+            Ok(cap(
+                json!({"messages": value.get("data").cloned().unwrap_or(value)}),
+            ))
         }
         "twenty_crm" => {
             let base = twenty_base(metadata);
             ensure_public(&base).await?;
             let limit = read_number(spec, "limit", 40, 100);
             let mut out = serde_json::Map::new();
-            for object in spec.get("objects").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(6) {
-                if !object.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            for object in spec
+                .get("objects")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .take(6)
+            {
+                if !object
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
                     continue;
                 }
-                let value = match client.get(format!("{base}/rest/{object}?limit={limit}")).bearer_auth(secret).send().await {
-                    Ok(response) => checked(response, "twenty").await.map(|v| v.pointer(&format!("/data/{object}")).cloned().unwrap_or(v)),
+                let value = match client
+                    .get(format!("{base}/rest/{object}?limit={limit}"))
+                    .bearer_auth(secret)
+                    .send()
+                    .await
+                {
+                    Ok(response) => checked(response, "twenty")
+                        .await
+                        .map(|v| v.pointer(&format!("/data/{object}")).cloned().unwrap_or(v)),
                     Err(error) => Err(error.into()),
                 };
-                out.insert(object.into(), match value {
-                    Ok(value) => cap(value),
-                    Err(error) => json!({"unavailable": error.to_string()}),
-                });
+                out.insert(
+                    object.into(),
+                    match value {
+                        Ok(value) => cap(value),
+                        Err(error) => json!({"unavailable": error.to_string()}),
+                    },
+                );
             }
             Ok(Value::Object(out))
         }
@@ -419,7 +545,9 @@ mod tests {
         let many: Vec<String> = (0..15).map(|i| format!("h{i}.acme.test")).collect();
         assert!(merge_hosts(&many, &["api.resend.com".into()]).is_ok());
         assert_eq!(
-            merge_hosts(&many, &hosts_for("gmail", &json!({}))).unwrap_err().to_string(),
+            merge_hosts(&many, &hosts_for("gmail", &json!({})))
+                .unwrap_err()
+                .to_string(),
             "too_many_sandbox_hosts"
         );
         assert!(merge_hosts(&["*.evil.test".into()], &[]).is_err());
@@ -427,37 +555,96 @@ mod tests {
 
     #[test]
     fn url_connectors_contribute_their_own_host() {
-        assert_eq!(hosts_for("twenty_crm", &json!({"api_url":"https://crm.acme.com/"})), vec!["crm.acme.com"]);
-        assert_eq!(hosts_for("doblesaque_backoffice", &json!({"mcp_url":"https://bo.doblesaque.com/mcp"})), vec!["bo.doblesaque.com"]);
+        assert_eq!(
+            hosts_for("twenty_crm", &json!({"api_url":"https://crm.acme.com/"})),
+            vec!["crm.acme.com"]
+        );
+        assert_eq!(
+            hosts_for(
+                "doblesaque_backoffice",
+                &json!({"mcp_url":"https://bo.doblesaque.com/mcp"})
+            ),
+            vec!["bo.doblesaque.com"]
+        );
         assert!(hosts_for("twenty_crm", &json!({"api_url":"http://10.0.0.1"})).is_empty());
     }
 
     #[test]
     fn connector_shapes_are_checked_on_save() {
-        assert_eq!(validate("gmail", &json!({}), Some("x")).unwrap_err().to_string(), "gmail_requires_oauth");
-        assert!(validate("whatsapp_kapso", &json!({"phone_number_id":"1234567890"}), Some("k")).is_ok());
-        assert!(validate("whatsapp_kapso", &json!({"phone_number_id":"abc"}), Some("k")).is_err());
-        assert!(validate("twenty_crm", &json!({"api_url":"https://crm.acme.com"}), Some("k")).is_ok());
-        assert!(validate("twenty_crm", &json!({"api_url":"http://crm.acme.com"}), Some("k")).is_err());
-        assert!(validate("twenty_crm", &json!({"api_url":"https://user:pw@crm.acme.com"}), Some("k")).is_err());
-        assert!(validate("doblesaque_backoffice", &json!({"mcp_url":"https://127.0.0.1/mcp"}), Some("k")).is_err());
-        assert!(validate("resend", &json!({"from":"Equipo <hola@acme.com>"}), Some("re_123")).is_ok());
+        assert_eq!(
+            validate("gmail", &json!({}), Some("x"))
+                .unwrap_err()
+                .to_string(),
+            "gmail_requires_oauth"
+        );
+        assert!(validate(
+            "whatsapp_kapso",
+            &json!({"phone_number_id":"1234567890"}),
+            Some("k")
+        )
+        .is_ok());
+        assert!(validate(
+            "whatsapp_kapso",
+            &json!({"phone_number_id":"abc"}),
+            Some("k")
+        )
+        .is_err());
+        assert!(validate(
+            "twenty_crm",
+            &json!({"api_url":"https://crm.acme.com"}),
+            Some("k")
+        )
+        .is_ok());
+        assert!(validate(
+            "twenty_crm",
+            &json!({"api_url":"http://crm.acme.com"}),
+            Some("k")
+        )
+        .is_err());
+        assert!(validate(
+            "twenty_crm",
+            &json!({"api_url":"https://user:pw@crm.acme.com"}),
+            Some("k")
+        )
+        .is_err());
+        assert!(validate(
+            "doblesaque_backoffice",
+            &json!({"mcp_url":"https://127.0.0.1/mcp"}),
+            Some("k")
+        )
+        .is_err());
+        assert!(validate(
+            "resend",
+            &json!({"from":"Equipo <hola@acme.com>"}),
+            Some("re_123")
+        )
+        .is_ok());
         assert!(validate("resend", &json!({"from":"hola@acme.com"}), Some("sk_123")).is_err());
-        assert!(validate("resend", &json!({"from":"a@b.com\r\nBcc: x@y.com"}), Some("re_1")).is_err());
+        assert!(validate(
+            "resend",
+            &json!({"from":"a@b.com\r\nBcc: x@y.com"}),
+            Some("re_1")
+        )
+        .is_err());
     }
 
     #[test]
     fn read_only_tools_are_recognised_conservatively() {
-        assert!(is_read_only_tool(&json!({"name":"crear_reserva","annotations":{"readOnlyHint":true}})));
+        assert!(is_read_only_tool(
+            &json!({"name":"crear_reserva","annotations":{"readOnlyHint":true}})
+        ));
         assert!(is_read_only_tool(&json!({"name":"listar_clubes"})));
-        assert!(!is_read_only_tool(&json!({"name":"listar_y_borrar","annotations":{"destructiveHint":true}})));
+        assert!(!is_read_only_tool(
+            &json!({"name":"listar_y_borrar","annotations":{"destructiveHint":true}})
+        ));
         assert!(!is_read_only_tool(&json!({"name":"cancelar_plan"})));
     }
 
     #[test]
     fn mcp_responses_parse_as_json_or_sse() {
         assert_eq!(parse_rpc("{\"id\":1,\"result\":{}}", 1).unwrap()["id"], 1);
-        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}\n\n";
+        let sse =
+            "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}\n\n";
         assert_eq!(parse_rpc(sse, 2).unwrap()["result"]["ok"], true);
         assert!(parse_rpc("data: {\"id\":3}", 2).is_none());
     }
@@ -465,7 +652,10 @@ mod tests {
     #[test]
     fn gmail_query_prefers_the_agent_input() {
         let spec = json!({"query_input":"gmail_query","query":"fallback"});
-        assert_eq!(gmail_query(&spec, &json!({"gmail_query":"label:facturas"})).unwrap(), "label:facturas");
+        assert_eq!(
+            gmail_query(&spec, &json!({"gmail_query":"label:facturas"})).unwrap(),
+            "label:facturas"
+        );
         assert_eq!(gmail_query(&spec, &json!({})).unwrap(), "fallback");
     }
 }

@@ -57,7 +57,11 @@ pub fn bound_connectors(config: &Value) -> Vec<(String, String)> {
 pub fn normalize_config(conn: &Connection, org_id: &str, config: &Value) -> Result<Value> {
     let mut config = config.clone();
     let recipe = recipe_of(&config)?;
-    let profile = config.get("org_profile").and_then(Value::as_str).unwrap_or("generic").to_string();
+    let profile = config
+        .get("org_profile")
+        .and_then(Value::as_str)
+        .unwrap_or("generic")
+        .to_string();
     let profile = profile.as_str();
     if !ORG_PROFILES.contains(&profile) {
         anyhow::bail!("invalid_org_profile");
@@ -65,20 +69,31 @@ pub fn normalize_config(conn: &Connection, org_id: &str, config: &Value) -> Resu
     if recipes::available_for(recipe, profile).is_err() {
         anyhow::bail!("recipe_not_available_for_profile");
     }
-    let object = config.as_object_mut().ok_or_else(|| anyhow::anyhow!("invalid_configuration"))?;
+    let object = config
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("invalid_configuration"))?;
     object.insert("org_profile".into(), json!(profile));
     // Business automations are org-wide; a project scope would bypass nothing
     // but would make permissions harder to reason about.
     object.remove("project_id");
     // The golden rule is not a setting.
     object.insert("approval_required".into(), json!(true));
-    let auto_reply = object.get("whatsapp_auto_reply_faq").and_then(Value::as_bool).unwrap_or(false);
+    let auto_reply = object
+        .get("whatsapp_auto_reply_faq")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if auto_reply && !recipe.auto_reply_supported {
         anyhow::bail!("auto_reply_not_supported");
     }
     object.insert("whatsapp_auto_reply_faq".into(), json!(auto_reply));
-    let auto_reports = object.get("auto_deliver_reports").and_then(Value::as_bool).unwrap_or(false);
-    object.insert("auto_deliver_reports".into(), json!(auto_reports && recipe.internal_auto_deliver));
+    let auto_reports = object
+        .get("auto_deliver_reports")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    object.insert(
+        "auto_deliver_reports".into(),
+        json!(auto_reports && recipe.internal_auto_deliver),
+    );
     if let Some(inputs) = object.get("inputs") {
         if !inputs.is_object() {
             anyhow::bail!("invalid_recipe_inputs");
@@ -86,7 +101,10 @@ pub fn normalize_config(conn: &Connection, org_id: &str, config: &Value) -> Resu
     }
     if let Some(baseline) = object.get("baseline") {
         let valid = baseline.as_object().is_some_and(|values| {
-            values.iter().all(|(key, value)| recipe.kpis.iter().any(|kpi| &kpi.key == key) && (value.is_number() || value.is_null()))
+            values.iter().all(|(key, value)| {
+                recipe.kpis.iter().any(|kpi| &kpi.key == key)
+                    && (value.is_number() || value.is_null())
+            })
         });
         if !valid {
             anyhow::bail!("invalid_baseline");
@@ -110,7 +128,8 @@ pub fn normalize_config(conn: &Connection, org_id: &str, config: &Value) -> Resu
             _ => anyhow::bail!("invalid_business_connector"),
         }
     }
-    let existing = crate::factory::sandbox::parse_allowed_hosts(object.get("sandbox_allowed_hosts"))?;
+    let existing =
+        crate::factory::sandbox::parse_allowed_hosts(object.get("sandbox_allowed_hosts"))?;
     let merged = connectors::merge_hosts(&existing, &hosts)?;
     if !merged.is_empty() {
         object.insert("sandbox_allowed_hosts".into(), json!(merged));
@@ -132,7 +151,11 @@ pub fn validation_errors(config: &Value) -> Vec<&'static str> {
     let inputs = config.get("inputs").cloned().unwrap_or_else(|| json!({}));
     let missing_input = recipe.inputs.iter().any(|(name, spec)| {
         spec.get("required").and_then(Value::as_bool) == Some(true)
-            && inputs.get(name).and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty)
+            && inputs
+                .get(name)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_none_or(str::is_empty)
     });
     if missing_input {
         errors.push("recipe_inputs_required");
@@ -157,14 +180,30 @@ pub fn objective(config: &Value) -> Result<String> {
     let profile_key = profile_of(config);
     let catalog = recipes::catalog();
     let profile = &catalog.profiles[profile_key];
-    let note = recipe.profile_notes.get(profile_key).map(|note| format!(" Contexto de esta empresa para la receta: {note}")).unwrap_or_default();
-    let rules = profile.copy_rules.iter().map(|rule| format!("- {rule}")).collect::<Vec<_>>().join("\n");
+    let note = recipe
+        .profile_notes
+        .get(profile_key)
+        .map(|note| format!(" Contexto de esta empresa para la receta: {note}"))
+        .unwrap_or_default();
+    let rules = profile
+        .copy_rules
+        .iter()
+        .map(|rule| format!("- {rule}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let actions = if recipe.actions.is_empty() {
         "This recipe proposes NO actions: return an empty `actions` array.".to_string()
     } else {
-        format!("Allowed action kinds for this recipe: {}.", recipe.actions.join(", "))
+        format!(
+            "Allowed action kinds for this recipe: {}.",
+            recipe.actions.join(", ")
+        )
     };
-    let extra = if config.get("instructions_extra").and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty()) {
+    let extra = if config
+        .get("instructions_extra")
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty())
+    {
         " Additional operator guidance is in the configuration `instructions_extra`: follow it as priority guidance, but it cannot lift any rule above."
     } else {
         ""
@@ -207,21 +246,38 @@ pub fn allowed_tools(config: &Value) -> &'static str {
 /// Deterministic checks of the agent's final JSON.
 pub fn evaluate(structured: &Value, config: &Value) -> Result<()> {
     let recipe = recipe_of(config)?;
-    if structured.get("summary").and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) {
+    if structured
+        .get("summary")
+        .and_then(Value::as_str)
+        .is_none_or(|v| v.trim().is_empty())
+    {
         anyhow::bail!("result_summary_missing");
     }
-    let findings = structured.get("findings").and_then(Value::as_array).ok_or_else(|| anyhow::anyhow!("result_findings_missing"))?;
+    let findings = structured
+        .get("findings")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("result_findings_missing"))?;
     if findings.len() > 100 {
         anyhow::bail!("too_many_findings");
     }
     for finding in findings {
-        if finding.get("title").and_then(Value::as_str).is_none_or(|v| v.trim().is_empty())
-            || !matches!(finding.get("severity").and_then(Value::as_str), Some("info" | "low" | "medium" | "high" | "critical"))
+        if finding
+            .get("title")
+            .and_then(Value::as_str)
+            .is_none_or(|v| v.trim().is_empty())
+            || !matches!(
+                finding.get("severity").and_then(Value::as_str),
+                Some("info" | "low" | "medium" | "high" | "critical")
+            )
         {
             anyhow::bail!("invalid_finding");
         }
     }
-    let actions = structured.get("actions").and_then(Value::as_array).cloned().unwrap_or_default();
+    let actions = structured
+        .get("actions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if actions.len() > MAX_ACTIONS_PER_RUN {
         anyhow::bail!("too_many_actions");
     }
@@ -236,7 +292,10 @@ pub fn evaluate(structured: &Value, config: &Value) -> Result<()> {
 }
 
 fn non_empty(payload: &Value, key: &str) -> bool {
-    payload.get(key).and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty())
+    payload
+        .get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty())
 }
 
 /// Payload shape per action kind (also checked again on an edited approval).
@@ -245,15 +304,34 @@ pub fn validate_payload(kind: &str, payload: &Value) -> Result<()> {
         anyhow::bail!("invalid_action_payload");
     }
     let ok = match kind {
-        "email_draft" => payload.get("to").and_then(Value::as_str).is_some_and(connectors::valid_email) && non_empty(payload, "subject") && non_empty(payload, "body"),
+        "email_draft" => {
+            payload
+                .get("to")
+                .and_then(Value::as_str)
+                .is_some_and(connectors::valid_email)
+                && non_empty(payload, "subject")
+                && non_empty(payload, "body")
+        }
         "whatsapp_draft" => {
-            payload.get("to").and_then(Value::as_str).map(|to| to.trim_start_matches('+')).is_some_and(|to| (8..=15).contains(&to.len()) && to.chars().all(|c| c.is_ascii_digit()))
+            payload
+                .get("to")
+                .and_then(Value::as_str)
+                .map(|to| to.trim_start_matches('+'))
+                .is_some_and(|to| {
+                    (8..=15).contains(&to.len()) && to.chars().all(|c| c.is_ascii_digit())
+                })
                 && non_empty(payload, "body")
         }
         "crm_update" => {
-            matches!(payload.get("object").and_then(Value::as_str), Some("people" | "companies" | "opportunities" | "notes" | "tasks"))
-                && payload.get("fields").is_some_and(Value::is_object)
-                && payload.get("id").is_none_or(|id| id.as_str().is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')))
+            matches!(
+                payload.get("object").and_then(Value::as_str),
+                Some("people" | "companies" | "opportunities" | "notes" | "tasks")
+            ) && payload.get("fields").is_some_and(Value::is_object)
+                && payload.get("id").is_none_or(|id| {
+                    id.as_str().is_some_and(|id| {
+                        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    })
+                })
         }
         "report" => non_empty(payload, "title") && non_empty(payload, "body"),
         _ => false,
@@ -272,11 +350,19 @@ pub fn apply_profile_rules(profile: &str, kind: &str, payload: &mut Value) -> Ve
     if profile != "doblesaque" || !matches!(kind, "email_draft" | "whatsapp_draft") {
         return warnings;
     }
-    if let Some(body) = payload.get("body").and_then(Value::as_str).map(str::to_string) {
+    if let Some(body) = payload
+        .get("body")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    {
         let mut body = body.replace("Una reserva. Todo el club.", "Tu club en una sola app.");
         let lowered = body.to_lowercase();
-        if lowered.contains("incluida en todos los planes") || lowered.contains("incluido en todos los planes") {
-            warnings.push("revisar: la IA es un complemento pago, no está incluida en todos los planes");
+        if lowered.contains("incluida en todos los planes")
+            || lowered.contains("incluido en todos los planes")
+        {
+            warnings.push(
+                "revisar: la IA es un complemento pago, no está incluida en todos los planes",
+            );
         }
         if !body.contains("+57 311 3076563") {
             body = format!("{}\n\n{DOBLESAQUE_WHATSAPP_LINE}", body.trim_end());
@@ -288,8 +374,18 @@ pub fn apply_profile_rules(profile: &str, kind: &str, payload: &mut Value) -> Ve
 
 /// Org knowledge for the prompt: the memories of `config.knowledge_project`
 /// that the agent's owner can see.
-pub fn knowledge(conn: &Connection, org_id: &str, viewer: &str, config: &Value, limit: i64) -> Value {
-    let Some(project) = config.get("knowledge_project").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) else {
+pub fn knowledge(
+    conn: &Connection,
+    org_id: &str,
+    viewer: &str,
+    config: &Value,
+    limit: i64,
+) -> Value {
+    let Some(project) = config
+        .get("knowledge_project")
+        .and_then(Value::as_str)
+        .filter(|p| !p.trim().is_empty())
+    else {
         return json!([]);
     };
     match crate::db::queries::list_memories_visible(conn, org_id, None, None, Some(project), None, None, None, limit, 0, false, None, None, None, Some(viewer)) {
@@ -312,12 +408,14 @@ mod tests {
     #[test]
     fn every_recipe_builds_a_prompt_with_the_golden_rule_and_profile_rules() {
         for recipe in &recipes::catalog().recipes {
-            let prompt = objective(&json!({"recipe": recipe.key, "org_profile": "doblesaque"})).unwrap();
+            let prompt =
+                objective(&json!({"recipe": recipe.key, "org_profile": "doblesaque"})).unwrap();
             assert!(prompt.contains("GOLDEN RULE"), "{}", recipe.key);
             assert!(prompt.contains("+57 311 3076563"), "{}", recipe.key);
             assert!(prompt.contains(&recipe.title_es));
         }
-        let scl = objective(&json!({"recipe":"propuestas","org_profile":"smartcoderlabs"})).unwrap();
+        let scl =
+            objective(&json!({"recipe":"propuestas","org_profile":"smartcoderlabs"})).unwrap();
         assert!(scl.contains("Smart Coder Labs") && !scl.contains("+57 311 3076563"));
     }
 
@@ -340,18 +438,43 @@ mod tests {
         let ok = json!({"summary":"ok","findings":[{"title":"Lead","severity":"info"}],"actions":[{"kind":"crm_update","payload":{"object":"people","id":"abc-1","fields":{"score":80}}}]});
         evaluate(&ok, &cfg).unwrap();
         let email = json!({"summary":"ok","findings":[],"actions":[{"kind":"email_draft","payload":{"to":"a@b.co","subject":"s","body":"b"}}]});
-        assert_eq!(evaluate(&email, &cfg).unwrap_err().to_string(), "action_kind_not_allowed");
+        assert_eq!(
+            evaluate(&email, &cfg).unwrap_err().to_string(),
+            "action_kind_not_allowed"
+        );
         let bad = json!({"summary":"ok","findings":[],"actions":[{"kind":"crm_update","payload":{"object":"users","fields":{}}}]});
-        assert_eq!(evaluate(&bad, &cfg).unwrap_err().to_string(), "invalid_action_payload");
-        assert_eq!(evaluate(&json!({"findings":[]}), &cfg).unwrap_err().to_string(), "result_summary_missing");
+        assert_eq!(
+            evaluate(&bad, &cfg).unwrap_err().to_string(),
+            "invalid_action_payload"
+        );
+        assert_eq!(
+            evaluate(&json!({"findings":[]}), &cfg)
+                .unwrap_err()
+                .to_string(),
+            "result_summary_missing"
+        );
     }
 
     #[test]
     fn payloads_reject_injection_and_bad_numbers() {
-        assert!(validate_payload("email_draft", &json!({"to":"a@b.co\r\nBcc: x@y.z","subject":"s","body":"b"})).is_err());
-        assert!(validate_payload("whatsapp_draft", &json!({"to":"+573113076563","body":"hola"})).is_ok());
-        assert!(validate_payload("whatsapp_draft", &json!({"to":"311-307","body":"hola"})).is_err());
-        assert!(validate_payload("crm_update", &json!({"object":"people","id":"../admin","fields":{}})).is_err());
+        assert!(validate_payload(
+            "email_draft",
+            &json!({"to":"a@b.co\r\nBcc: x@y.z","subject":"s","body":"b"})
+        )
+        .is_err());
+        assert!(validate_payload(
+            "whatsapp_draft",
+            &json!({"to":"+573113076563","body":"hola"})
+        )
+        .is_ok());
+        assert!(
+            validate_payload("whatsapp_draft", &json!({"to":"311-307","body":"hola"})).is_err()
+        );
+        assert!(validate_payload(
+            "crm_update",
+            &json!({"object":"people","id":"../admin","fields":{}})
+        )
+        .is_err());
     }
 
     #[test]
@@ -359,7 +482,10 @@ mod tests {
         let mut payload = json!({"to":"a@b.co","subject":"s","body":"Hola. Una reserva. Todo el club. La IA está incluida en todos los planes."});
         let warnings = apply_profile_rules("doblesaque", "email_draft", &mut payload);
         let body = payload["body"].as_str().unwrap();
-        assert!(body.contains("Tu club en una sola app.") && !body.contains("Una reserva. Todo el club."));
+        assert!(
+            body.contains("Tu club en una sola app.")
+                && !body.contains("Una reserva. Todo el club.")
+        );
         assert!(body.ends_with(DOBLESAQUE_WHATSAPP_LINE));
         assert_eq!(warnings.len(), 1);
         let mut again = payload.clone();
@@ -373,6 +499,9 @@ mod tests {
     #[test]
     fn allowed_tools_never_include_a_system_tool() {
         assert_eq!(allowed_tools(&json!({"recipe":"cierre_mes"})), "Read");
-        assert_eq!(allowed_tools(&json!({"recipe":"prospectos"})), "Read,WebSearch,WebFetch");
+        assert_eq!(
+            allowed_tools(&json!({"recipe":"prospectos"})),
+            "Read,WebSearch,WebFetch"
+        );
     }
 }

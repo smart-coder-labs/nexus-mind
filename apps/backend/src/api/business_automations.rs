@@ -26,24 +26,50 @@ use crate::{
 type ApiResult<T> = Result<T, (StatusCode, Json<ApiError>)>;
 
 fn error(status: StatusCode, code: &str, message: &str) -> (StatusCode, Json<ApiError>) {
-    (status, Json(ApiError { error: message.to_string(), code: code.to_string() }))
+    (
+        status,
+        Json(ApiError {
+            error: message.to_string(),
+            code: code.to_string(),
+        }),
+    )
 }
 
 fn internal(value: anyhow::Error) -> (StatusCode, Json<ApiError>) {
     let code = value.to_string();
     match code.as_str() {
-        "invalid_action_transition" => error(StatusCode::CONFLICT, &code, "La acción ya no está pendiente."),
-        "invalid_action_payload" => error(StatusCode::UNPROCESSABLE_ENTITY, &code, "El contenido editado no es válido para este tipo de acción."),
-        "action_not_approved" => error(StatusCode::CONFLICT, &code, "Otra persona ya está ejecutando esta acción."),
+        "invalid_action_transition" => error(
+            StatusCode::CONFLICT,
+            &code,
+            "La acción ya no está pendiente.",
+        ),
+        "invalid_action_payload" => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &code,
+            "El contenido editado no es válido para este tipo de acción.",
+        ),
+        "action_not_approved" => error(
+            StatusCode::CONFLICT,
+            &code,
+            "Otra persona ya está ejecutando esta acción.",
+        ),
         _ => {
             tracing::error!(code = %code, "business automation operation failed");
-            error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Database error")
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "Database error",
+            )
         }
     }
 }
 
 fn lock_error() -> (StatusCode, Json<ApiError>) {
-    error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Database lock error")
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        "Database lock error",
+    )
 }
 
 fn not_found() -> (StatusCode, Json<ApiError>) {
@@ -62,7 +88,10 @@ fn gmail_status() -> Value {
 }
 
 /// GET /v1/business-automations/recipes
-pub async fn list_recipes(State(store): State<SqliteStore>, Extension(auth): Extension<AuthContext>) -> ApiResult<Json<Value>> {
+pub async fn list_recipes(
+    State(store): State<SqliteStore>,
+    Extension(auth): Extension<AuthContext>,
+) -> ApiResult<Json<Value>> {
     permit(&store, &auth, "autonomous_agent:read")?;
     Ok(Json(json!({
         "catalog": recipes::catalog(),
@@ -72,7 +101,10 @@ pub async fn list_recipes(State(store): State<SqliteStore>, Extension(auth): Ext
 }
 
 /// GET /v1/business-automations/gmail/authorize — the Google consent URL.
-pub async fn gmail_authorize(State(store): State<SqliteStore>, Extension(auth): Extension<AuthContext>) -> ApiResult<Json<Value>> {
+pub async fn gmail_authorize(
+    State(store): State<SqliteStore>,
+    Extension(auth): Extension<AuthContext>,
+) -> ApiResult<Json<Value>> {
     permit(&store, &auth, "autonomous_agent:manage_connectors")?;
     let app = gmail::app_from_env().map_err(|_| {
         let missing = gmail::missing_env().join(", ");
@@ -89,9 +121,20 @@ pub async fn gmail_authorize(State(store): State<SqliteStore>, Extension(auth): 
         "exp": chrono::Utc::now().timestamp() + gmail::STATE_TTL_SECONDS,
     })
     .to_string();
-    let state = crate::crypto::encrypt(&state)
-        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "encryption_required", "Encryption key not configured."))?;
-    let url = gmail::authorize_url(&app, &state).map_err(|_| error(StatusCode::BAD_GATEWAY, "gmail_error", "No se pudo armar el enlace de Google."))?;
+    let state = crate::crypto::encrypt(&state).ok_or_else(|| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "encryption_required",
+            "Encryption key not configured.",
+        )
+    })?;
+    let url = gmail::authorize_url(&app, &state).map_err(|_| {
+        error(
+            StatusCode::BAD_GATEWAY,
+            "gmail_error",
+            "No se pudo armar el enlace de Google.",
+        )
+    })?;
     Ok(Json(json!({"url": url})))
 }
 
@@ -106,7 +149,10 @@ pub struct GmailCallbackQuery {
 }
 
 fn page(ok: bool, message: &str) -> axum::response::Html<String> {
-    let escaped = message.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let escaped = message
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     axum::response::Html(format!(
         "<!doctype html><meta charset=utf-8><title>Gmail</title><body style=\"font-family:system-ui;background:#0b0b0d;color:#e6e6e6;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center;max-width:30rem;padding:2rem\"><h2 style=\"margin:0 0 .5rem\">{}</h2><p style=\"color:#9aa0a6\">{escaped}</p><p style=\"color:#6b7178;font-size:.85rem;margin-top:1rem\">Puedes cerrar esta pestaña y volver a NexusMind.</p></div></body>",
         if ok { "Gmail conectado" } else { "No se pudo conectar Gmail" },
@@ -118,17 +164,29 @@ pub fn verify_state(state: &str, now: i64) -> Option<(String, String)> {
     let plain = crate::crypto::decrypt(state)?;
     let value: Value = serde_json::from_str(&plain).ok()?;
     if value.get("purpose").and_then(Value::as_str) != Some("gmail_business_automation")
-        || value.get("exp").and_then(Value::as_i64).is_none_or(|exp| exp < now)
+        || value
+            .get("exp")
+            .and_then(Value::as_i64)
+            .is_none_or(|exp| exp < now)
     {
         return None;
     }
-    let org = value.get("org_id").and_then(Value::as_str).filter(|v| !v.is_empty())?;
-    let user = value.get("user_id").and_then(Value::as_str).filter(|v| !v.is_empty())?;
+    let org = value
+        .get("org_id")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())?;
+    let user = value
+        .get("user_id")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())?;
     Some((org.to_string(), user.to_string()))
 }
 
 /// GET /v1/business-automations/gmail/callback — public; Google redirects here.
-pub async fn gmail_callback(State(store): State<SqliteStore>, Query(query): Query<GmailCallbackQuery>) -> axum::response::Html<String> {
+pub async fn gmail_callback(
+    State(store): State<SqliteStore>,
+    Query(query): Query<GmailCallbackQuery>,
+) -> axum::response::Html<String> {
     if let Some(err) = query.error {
         return page(false, &format!("Google respondió: {err}"));
     }
@@ -153,7 +211,9 @@ pub async fn gmail_callback(State(store): State<SqliteStore>, Query(query): Quer
     let stored = {
         let db = store.conn();
         let result = match db.lock() {
-            Ok(conn) => actions::upsert_gmail_connector(&conn, &org_id, &user_id, &email, &bundle).is_ok(),
+            Ok(conn) => {
+                actions::upsert_gmail_connector(&conn, &org_id, &user_id, &email, &bundle).is_ok()
+            }
             Err(_) => false,
         };
         result
@@ -165,7 +225,11 @@ pub async fn gmail_callback(State(store): State<SqliteStore>, Query(query): Quer
 }
 
 /// POST /v1/autonomous-agent-connectors/:id/test — "Probar conexión".
-pub async fn test_connector(State(store): State<SqliteStore>, Extension(auth): Extension<AuthContext>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn test_connector(
+    State(store): State<SqliteStore>,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     permit(&store, &auth, "autonomous_agent:manage_connectors")?;
     let kind = {
         let db = store.conn();
@@ -178,7 +242,11 @@ pub async fn test_connector(State(store): State<SqliteStore>, Extension(auth): E
         connector.kind
     };
     if !connectors::CONNECTOR_KINDS.contains(&kind.as_str()) {
-        return Err(error(StatusCode::UNPROCESSABLE_ENTITY, "unsupported_connector_test", "Este tipo de conector no tiene prueba."));
+        return Err(error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_connector_test",
+            "Este tipo de conector no tiene prueba.",
+        ));
     }
     let outcome = match executor::connector_secret(&store, &auth.org_id, &id, &kind).await {
         Ok((metadata, secret)) => connectors::test_connection(&kind, &metadata, &secret).await,
@@ -194,7 +262,9 @@ pub async fn test_connector(State(store): State<SqliteStore>, Extension(auth): E
     Ok(Json(match outcome {
         Ok(value) => value,
         // Only the error code: provider responses can echo request data.
-        Err(error) => json!({"ok": false, "error": error.to_string().split(':').next().unwrap_or("connection_failed")}),
+        Err(error) => {
+            json!({"ok": false, "error": error.to_string().split(':').next().unwrap_or("connection_failed")})
+        }
     }))
 }
 
@@ -207,28 +277,56 @@ pub struct ListActionsQuery {
 }
 
 /// GET /v1/autonomous-agent-actions
-pub async fn list_actions(State(store): State<SqliteStore>, Extension(auth): Extension<AuthContext>, Query(query): Query<ListActionsQuery>) -> ApiResult<Json<Vec<actions::AgentAction>>> {
+pub async fn list_actions(
+    State(store): State<SqliteStore>,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListActionsQuery>,
+) -> ApiResult<Json<Vec<actions::AgentAction>>> {
     let db = store.conn();
     let conn = db.lock().map_err(|_| lock_error())?;
     require_explicit_permission(&conn, &auth, None, "autonomous_agent:read")?;
-    let status = query.status.filter(|s| matches!(s.as_str(), "pending" | "approved" | "executing" | "done" | "failed" | "rejected"));
-    Ok(Json(actions::list(&conn, &auth.org_id, status.as_deref(), query.limit.unwrap_or(100)).map_err(internal)?))
+    let status = query.status.filter(|s| {
+        matches!(
+            s.as_str(),
+            "pending" | "approved" | "executing" | "done" | "failed" | "rejected"
+        )
+    });
+    Ok(Json(
+        actions::list(
+            &conn,
+            &auth.org_id,
+            status.as_deref(),
+            query.limit.unwrap_or(100),
+        )
+        .map_err(internal)?,
+    ))
 }
 
 /// GET /v1/autonomous-agent-actions/summary
-pub async fn actions_summary(State(store): State<SqliteStore>, Extension(auth): Extension<AuthContext>) -> ApiResult<Json<Value>> {
+pub async fn actions_summary(
+    State(store): State<SqliteStore>,
+    Extension(auth): Extension<AuthContext>,
+) -> ApiResult<Json<Value>> {
     let db = store.conn();
     let conn = db.lock().map_err(|_| lock_error())?;
     require_explicit_permission(&conn, &auth, None, "autonomous_agent:read")?;
-    Ok(Json(json!({"pending": actions::pending_count(&conn, &auth.org_id).map_err(internal)?})))
+    Ok(Json(
+        json!({"pending": actions::pending_count(&conn, &auth.org_id).map_err(internal)?}),
+    ))
 }
 
 /// GET /v1/autonomous-agent-actions/:id — the action and its audit trail.
-pub async fn get_action(State(store): State<SqliteStore>, Extension(auth): Extension<AuthContext>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn get_action(
+    State(store): State<SqliteStore>,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
     let db = store.conn();
     let conn = db.lock().map_err(|_| lock_error())?;
     require_explicit_permission(&conn, &auth, None, "autonomous_agent:read")?;
-    let action = actions::get(&conn, &auth.org_id, &id).map_err(internal)?.ok_or_else(not_found)?;
+    let action = actions::get(&conn, &auth.org_id, &id)
+        .map_err(internal)?
+        .ok_or_else(not_found)?;
     let events = actions::events(&conn, &auth.org_id, &id).map_err(internal)?;
     Ok(Json(json!({"action": action, "events": events})))
 }
@@ -254,14 +352,30 @@ pub async fn approve_action(
         let db = store.conn();
         let conn = db.lock().map_err(|_| lock_error())?;
         require_explicit_permission(&conn, &auth, None, "autonomous_agent:enable")?;
-        let current = actions::get(&conn, &auth.org_id, &id).map_err(internal)?.ok_or_else(not_found)?;
+        let current = actions::get(&conn, &auth.org_id, &id)
+            .map_err(internal)?
+            .ok_or_else(not_found)?;
         if let Some(payload) = &req.payload {
             business::validate_payload(&current.kind, payload).map_err(internal)?;
         }
-        let note = req.note.as_deref().map(|note| note.chars().take(1000).collect::<String>());
-        actions::approve(&conn, &auth.org_id, &id, &auth.user_id, req.payload.as_ref(), note.as_deref()).map_err(internal)?.ok_or_else(not_found)?;
+        let note = req
+            .note
+            .as_deref()
+            .map(|note| note.chars().take(1000).collect::<String>());
+        actions::approve(
+            &conn,
+            &auth.org_id,
+            &id,
+            &auth.user_id,
+            req.payload.as_ref(),
+            note.as_deref(),
+        )
+        .map_err(internal)?
+        .ok_or_else(not_found)?;
     }
-    let action = executor::execute(&store, &auth.org_id, &id, &auth.user_id).await.map_err(internal)?;
+    let action = executor::execute(&store, &auth.org_id, &id, &auth.user_id)
+        .await
+        .map_err(internal)?;
     Ok(Json(action))
 }
 
@@ -275,8 +389,15 @@ pub async fn reject_action(
     let db = store.conn();
     let conn = db.lock().map_err(|_| lock_error())?;
     require_explicit_permission(&conn, &auth, None, "autonomous_agent:enable")?;
-    let note = req.note.as_deref().map(|note| note.chars().take(1000).collect::<String>());
-    Ok(Json(actions::reject(&conn, &auth.org_id, &id, &auth.user_id, note.as_deref()).map_err(internal)?.ok_or_else(not_found)?))
+    let note = req
+        .note
+        .as_deref()
+        .map(|note| note.chars().take(1000).collect::<String>());
+    Ok(Json(
+        actions::reject(&conn, &auth.org_id, &id, &auth.user_id, note.as_deref())
+            .map_err(internal)?
+            .ok_or_else(not_found)?,
+    ))
 }
 
 #[cfg(test)]
@@ -289,8 +410,16 @@ mod tests {
             return; // no encryption key in this environment
         }
         let now = 1_000_000;
-        let make = |purpose: &str, exp: i64| crate::crypto::encrypt(&json!({"org_id":"o","user_id":"u","purpose":purpose,"exp":exp}).to_string()).unwrap();
-        assert_eq!(verify_state(&make("gmail_business_automation", now + 60), now), Some(("o".into(), "u".into())));
+        let make = |purpose: &str, exp: i64| {
+            crate::crypto::encrypt(
+                &json!({"org_id":"o","user_id":"u","purpose":purpose,"exp":exp}).to_string(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            verify_state(&make("gmail_business_automation", now + 60), now),
+            Some(("o".into(), "u".into()))
+        );
         assert!(verify_state(&make("gmail_business_automation", now - 1), now).is_none());
         assert!(verify_state(&make("linkedin", now + 60), now).is_none());
         assert!(verify_state("tampered", now).is_none());

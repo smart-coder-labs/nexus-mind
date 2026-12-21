@@ -74,7 +74,9 @@ pub fn transition(from: &str, event: Event) -> Result<&'static str> {
 }
 
 pub fn idempotency_key(definition_id: &str, kind: &str, fingerprint: &str) -> String {
-    hex::encode(Sha256::digest(format!("{definition_id}|{kind}|{fingerprint}").as_bytes()))
+    hex::encode(Sha256::digest(
+        format!("{definition_id}|{kind}|{fingerprint}").as_bytes(),
+    ))
 }
 
 const SELECT: &str = "SELECT a.id,a.definition_id,d.name,a.run_id,a.recipe,a.kind,a.title,a.rationale,a.payload_json,a.approved_payload_json,
@@ -121,7 +123,11 @@ pub struct NewAction<'a> {
 
 /// Queue a proposed action. Returns `None` when the same proposal already
 /// exists (idempotent replays) or the definition is not in the org.
-pub fn propose(conn: &Connection, org_id: &str, action: &NewAction<'_>) -> Result<Option<AgentAction>> {
+pub fn propose(
+    conn: &Connection,
+    org_id: &str,
+    action: &NewAction<'_>,
+) -> Result<Option<AgentAction>> {
     if !crate::automation::business::recipes::ACTION_KINDS.contains(&action.kind) {
         anyhow::bail!("invalid_action_kind");
     }
@@ -140,20 +146,40 @@ pub fn propose(conn: &Connection, org_id: &str, action: &NewAction<'_>) -> Resul
          (id,org_id,definition_id,run_id,recipe,kind,title,rationale,payload_json,idempotency_key)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         rusqlite::params![
-            id, org_id, action.definition_id, action.run_id, action.recipe, action.kind,
+            id,
+            org_id,
+            action.definition_id,
+            action.run_id,
+            action.recipe,
+            action.kind,
             action.title.chars().take(240).collect::<String>(),
             action.rationale.chars().take(2000).collect::<String>(),
-            serde_json::to_string(action.payload)?, key
+            serde_json::to_string(action.payload)?,
+            key
         ],
     )?;
     if inserted == 0 {
         return Ok(None);
     }
-    append_event(conn, org_id, &id, "proposed", "agent", &serde_json::json!({"run_id": action.run_id}))?;
+    append_event(
+        conn,
+        org_id,
+        &id,
+        "proposed",
+        "agent",
+        &serde_json::json!({"run_id": action.run_id}),
+    )?;
     get(conn, org_id, &id)
 }
 
-pub fn append_event(conn: &Connection, org_id: &str, action_id: &str, kind: &str, actor: &str, detail: &serde_json::Value) -> Result<()> {
+pub fn append_event(
+    conn: &Connection,
+    org_id: &str,
+    action_id: &str,
+    kind: &str,
+    actor: &str,
+    detail: &serde_json::Value,
+) -> Result<()> {
     conn.execute(
         "INSERT INTO autonomous_agent_action_events (id,org_id,action_id,kind,actor,detail_json) VALUES (?1,?2,?3,?4,?5,?6)",
         rusqlite::params![Uuid::new_v4().to_string(), org_id, action_id, kind, actor, serde_json::to_string(detail)?],
@@ -162,17 +188,30 @@ pub fn append_event(conn: &Connection, org_id: &str, action_id: &str, kind: &str
 }
 
 pub fn get(conn: &Connection, org_id: &str, id: &str) -> Result<Option<AgentAction>> {
-    conn.query_row(&format!("{SELECT} WHERE a.org_id=?1 AND a.id=?2"), rusqlite::params![org_id, id], from_row)
-        .optional()
-        .map_err(Into::into)
+    conn.query_row(
+        &format!("{SELECT} WHERE a.org_id=?1 AND a.id=?2"),
+        rusqlite::params![org_id, id],
+        from_row,
+    )
+    .optional()
+    .map_err(Into::into)
 }
 
-pub fn list(conn: &Connection, org_id: &str, status: Option<&str>, limit: i64) -> Result<Vec<AgentAction>> {
+pub fn list(
+    conn: &Connection,
+    org_id: &str,
+    status: Option<&str>,
+    limit: i64,
+) -> Result<Vec<AgentAction>> {
     let mut stmt = conn.prepare(&format!(
         "{SELECT} WHERE a.org_id=?1 AND (?2 IS NULL OR a.status=?2) ORDER BY a.created_at DESC, a.id DESC LIMIT ?3"
     ))?;
-    let rows = stmt.query_map(rusqlite::params![org_id, status, limit.clamp(1, 500)], from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    let rows = stmt.query_map(
+        rusqlite::params![org_id, status, limit.clamp(1, 500)],
+        from_row,
+    )?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 pub fn events(conn: &Connection, org_id: &str, action_id: &str) -> Result<Vec<ActionEvent>> {
@@ -189,15 +228,30 @@ pub fn events(conn: &Connection, org_id: &str, action_id: &str) -> Result<Vec<Ac
             created_at: row.get(3)?,
         })
     })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 /// A person (or an org policy, for `actor` = `policy:…`) approves, optionally
 /// with an edited payload that replaces the agent's proposal.
-pub fn approve(conn: &Connection, org_id: &str, id: &str, actor: &str, edited: Option<&serde_json::Value>, note: Option<&str>) -> Result<Option<AgentAction>> {
-    let Some(current) = get(conn, org_id, id)? else { return Ok(None) };
+pub fn approve(
+    conn: &Connection,
+    org_id: &str,
+    id: &str,
+    actor: &str,
+    edited: Option<&serde_json::Value>,
+    note: Option<&str>,
+) -> Result<Option<AgentAction>> {
+    let Some(current) = get(conn, org_id, id)? else {
+        return Ok(None);
+    };
     let next = transition(&current.status, Event::Approve)?;
-    let payload = edited.cloned().unwrap_or_else(|| current.approved_payload.clone().unwrap_or(current.payload.clone()));
+    let payload = edited.cloned().unwrap_or_else(|| {
+        current
+            .approved_payload
+            .clone()
+            .unwrap_or(current.payload.clone())
+    });
     if !payload.is_object() {
         anyhow::bail!("invalid_action_payload");
     }
@@ -210,12 +264,27 @@ pub fn approve(conn: &Connection, org_id: &str, id: &str, actor: &str, edited: O
     if changed == 0 {
         anyhow::bail!("invalid_action_transition");
     }
-    append_event(conn, org_id, id, "approved", actor, &serde_json::json!({"edited": edited.is_some(), "note": note}))?;
+    append_event(
+        conn,
+        org_id,
+        id,
+        "approved",
+        actor,
+        &serde_json::json!({"edited": edited.is_some(), "note": note}),
+    )?;
     get(conn, org_id, id)
 }
 
-pub fn reject(conn: &Connection, org_id: &str, id: &str, actor: &str, note: Option<&str>) -> Result<Option<AgentAction>> {
-    let Some(current) = get(conn, org_id, id)? else { return Ok(None) };
+pub fn reject(
+    conn: &Connection,
+    org_id: &str,
+    id: &str,
+    actor: &str,
+    note: Option<&str>,
+) -> Result<Option<AgentAction>> {
+    let Some(current) = get(conn, org_id, id)? else {
+        return Ok(None);
+    };
     let next = transition(&current.status, Event::Reject)?;
     let changed = conn.execute(
         "UPDATE autonomous_agent_actions SET status=?4,decided_by=?5,decided_at=datetime('now'),decision_note=?6,updated_at=datetime('now')
@@ -225,7 +294,14 @@ pub fn reject(conn: &Connection, org_id: &str, id: &str, actor: &str, note: Opti
     if changed == 0 {
         anyhow::bail!("invalid_action_transition");
     }
-    append_event(conn, org_id, id, "rejected", actor, &serde_json::json!({"note": note}))?;
+    append_event(
+        conn,
+        org_id,
+        id,
+        "rejected",
+        actor,
+        &serde_json::json!({"note": note}),
+    )?;
     get(conn, org_id, id)
 }
 
@@ -243,7 +319,13 @@ pub fn claim(conn: &Connection, org_id: &str, id: &str, actor: &str) -> Result<b
     Ok(claimed)
 }
 
-pub fn finish(conn: &Connection, org_id: &str, id: &str, actor: &str, outcome: Result<String, String>) -> Result<Option<AgentAction>> {
+pub fn finish(
+    conn: &Connection,
+    org_id: &str,
+    id: &str,
+    actor: &str,
+    outcome: Result<String, String>,
+) -> Result<Option<AgentAction>> {
     let (event, status) = match &outcome {
         Ok(_) => (Event::Succeed, transition("executing", Event::Succeed)?),
         Err(_) => (Event::Fail, transition("executing", Event::Fail)?),
@@ -261,7 +343,11 @@ pub fn finish(conn: &Connection, org_id: &str, id: &str, actor: &str, outcome: R
         conn,
         org_id,
         id,
-        if event == Event::Succeed { "done" } else { "failed" },
+        if event == Event::Succeed {
+            "done"
+        } else {
+            "failed"
+        },
         actor,
         &serde_json::json!({"external_id": external, "error_code": error}),
     )?;
@@ -277,8 +363,14 @@ pub fn pending_count(conn: &Connection, org_id: &str) -> Result<i64> {
     )?)
 }
 
-pub fn update_connector_secret(conn: &Connection, org_id: &str, connector_id: &str, plaintext: &str) -> Result<()> {
-    let ciphertext = crate::crypto::encrypt(plaintext).ok_or_else(|| anyhow::anyhow!("encryption_required"))?;
+pub fn update_connector_secret(
+    conn: &Connection,
+    org_id: &str,
+    connector_id: &str,
+    plaintext: &str,
+) -> Result<()> {
+    let ciphertext =
+        crate::crypto::encrypt(plaintext).ok_or_else(|| anyhow::anyhow!("encryption_required"))?;
     conn.execute(
         "UPDATE autonomous_agent_connectors SET secret_ciphertext=?3,health='ready',updated_at=datetime('now')
          WHERE org_id=?1 AND id=?2 AND health!='revoked'",
@@ -288,9 +380,20 @@ pub fn update_connector_secret(conn: &Connection, org_id: &str, connector_id: &s
 }
 
 /// Store (or refresh) the org's Gmail connection from the OAuth callback.
-pub fn upsert_gmail_connector(conn: &Connection, org_id: &str, user_id: &str, email: &str, bundle: &str) -> Result<String> {
-    let ciphertext = crate::crypto::encrypt(bundle).ok_or_else(|| anyhow::anyhow!("encryption_required"))?;
-    let name = if email.is_empty() { "gmail".to_string() } else { email.to_string() };
+pub fn upsert_gmail_connector(
+    conn: &Connection,
+    org_id: &str,
+    user_id: &str,
+    email: &str,
+    bundle: &str,
+) -> Result<String> {
+    let ciphertext =
+        crate::crypto::encrypt(bundle).ok_or_else(|| anyhow::anyhow!("encryption_required"))?;
+    let name = if email.is_empty() {
+        "gmail".to_string()
+    } else {
+        email.to_string()
+    };
     let metadata = serde_json::json!({"email": email});
     conn.execute(
         "INSERT INTO autonomous_agent_connectors (id,org_id,kind,name,secret_ciphertext,metadata_json,scopes_json,health,created_by)
@@ -318,7 +421,8 @@ mod tests {
     fn fixture() -> (Connection, String, String, String) {
         let conn = connect(":memory:").unwrap();
         migrations::run_all(&conn).unwrap();
-        let (org, user, _) = queries::bootstrap(&conn, "Acme", "acme", "admin@acme.com", "Admin").unwrap();
+        let (org, user, _) =
+            queries::bootstrap(&conn, "Acme", "acme", "admin@acme.com", "Admin").unwrap();
         let detail = queries::create_autonomous_agent_definition(
             &conn,
             &org.id,
@@ -336,7 +440,16 @@ mod tests {
     }
 
     fn new_action<'a>(definition: &'a str, payload: &'a serde_json::Value) -> NewAction<'a> {
-        NewAction { definition_id: definition, run_id: None, recipe: "informe_lunes", kind: "report", title: "Informe", rationale: "", fingerprint: "informe-2026-12-21", payload }
+        NewAction {
+            definition_id: definition,
+            run_id: None,
+            recipe: "informe_lunes",
+            kind: "report",
+            title: "Informe",
+            rationale: "",
+            fingerprint: "informe-2026-12-21",
+            payload,
+        }
     }
 
     #[test]
@@ -347,7 +460,13 @@ mod tests {
         assert_eq!(transition("executing", Event::Succeed).unwrap(), "done");
         assert_eq!(transition("executing", Event::Fail).unwrap(), "failed");
         assert_eq!(transition("failed", Event::Approve).unwrap(), "approved");
-        for (from, event) in [("done", Event::Approve), ("rejected", Event::Approve), ("pending", Event::Claim), ("approved", Event::Reject), ("done", Event::Fail)] {
+        for (from, event) in [
+            ("done", Event::Approve),
+            ("rejected", Event::Approve),
+            ("pending", Event::Claim),
+            ("approved", Event::Reject),
+            ("done", Event::Fail),
+        ] {
             assert!(transition(from, event).is_err(), "{from} {event:?}");
         }
     }
@@ -356,33 +475,74 @@ mod tests {
     fn proposals_are_idempotent_and_approval_executes_once() {
         let (conn, org, user, definition) = fixture();
         let payload = serde_json::json!({"title":"Informe","body":"…"});
-        let action = propose(&conn, &org, &new_action(&definition, &payload)).unwrap().unwrap();
+        let action = propose(&conn, &org, &new_action(&definition, &payload))
+            .unwrap()
+            .unwrap();
         assert_eq!(action.status, "pending");
-        assert!(propose(&conn, &org, &new_action(&definition, &payload)).unwrap().is_none(), "replay must not queue twice");
+        assert!(
+            propose(&conn, &org, &new_action(&definition, &payload))
+                .unwrap()
+                .is_none(),
+            "replay must not queue twice"
+        );
         let edited = serde_json::json!({"title":"Informe editado","body":"x"});
-        let approved = approve(&conn, &org, &action.id, &user, Some(&edited), None).unwrap().unwrap();
+        let approved = approve(&conn, &org, &action.id, &user, Some(&edited), None)
+            .unwrap()
+            .unwrap();
         assert_eq!(approved.status, "approved");
-        assert_eq!(approved.approved_payload.unwrap()["title"], "Informe editado");
+        assert_eq!(
+            approved.approved_payload.unwrap()["title"],
+            "Informe editado"
+        );
         assert!(claim(&conn, &org, &action.id, &user).unwrap());
-        assert!(!claim(&conn, &org, &action.id, &user).unwrap(), "only one executor wins");
-        let done = finish(&conn, &org, &action.id, &user, Ok("msg-1".into())).unwrap().unwrap();
+        assert!(
+            !claim(&conn, &org, &action.id, &user).unwrap(),
+            "only one executor wins"
+        );
+        let done = finish(&conn, &org, &action.id, &user, Ok("msg-1".into()))
+            .unwrap()
+            .unwrap();
         assert_eq!(done.status, "done");
-        assert!(approve(&conn, &org, &action.id, &user, None, None).is_err(), "done is final");
-        let trail: Vec<String> = events(&conn, &org, &action.id).unwrap().into_iter().map(|e| e.kind).collect();
+        assert!(
+            approve(&conn, &org, &action.id, &user, None, None).is_err(),
+            "done is final"
+        );
+        let trail: Vec<String> = events(&conn, &org, &action.id)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
         assert_eq!(trail, vec!["proposed", "approved", "executing", "done"]);
-        assert!(conn.execute("UPDATE autonomous_agent_action_events SET actor='x'", []).is_err(), "audit is append-only");
+        assert!(
+            conn.execute("UPDATE autonomous_agent_action_events SET actor='x'", [])
+                .is_err(),
+            "audit is append-only"
+        );
     }
 
     #[test]
     fn failed_actions_can_be_retried_or_rejected() {
         let (conn, org, user, definition) = fixture();
         let payload = serde_json::json!({"body":"x"});
-        let action = propose(&conn, &org, &new_action(&definition, &payload)).unwrap().unwrap();
+        let action = propose(&conn, &org, &new_action(&definition, &payload))
+            .unwrap()
+            .unwrap();
         approve(&conn, &org, &action.id, &user, None, None).unwrap();
         claim(&conn, &org, &action.id, &user).unwrap();
-        let failed = finish(&conn, &org, &action.id, &user, Err("kapso_http_401".into())).unwrap().unwrap();
-        assert_eq!((failed.status.as_str(), failed.error_code.as_deref()), ("failed", Some("kapso_http_401")));
-        assert_eq!(reject(&conn, &org, &action.id, &user, Some("no")).unwrap().unwrap().status, "rejected");
+        let failed = finish(&conn, &org, &action.id, &user, Err("kapso_http_401".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (failed.status.as_str(), failed.error_code.as_deref()),
+            ("failed", Some("kapso_http_401"))
+        );
+        assert_eq!(
+            reject(&conn, &org, &action.id, &user, Some("no"))
+                .unwrap()
+                .unwrap()
+                .status,
+            "rejected"
+        );
         assert!(approve(&conn, &org, &action.id, &user, None, None).is_err());
     }
 
@@ -390,15 +550,32 @@ mod tests {
     fn actions_never_cross_organizations() {
         let (conn, org, user, definition) = fixture();
         let payload = serde_json::json!({"body":"x"});
-        let action = propose(&conn, &org, &new_action(&definition, &payload)).unwrap().unwrap();
-        let (other, other_user, _) = queries::bootstrap(&conn, "Other", "other", "admin@other.com", "Admin").unwrap();
+        let action = propose(&conn, &org, &new_action(&definition, &payload))
+            .unwrap()
+            .unwrap();
+        let (other, other_user, _) =
+            queries::create_org(&conn, "Other", "other", "admin@other.com", "Admin").unwrap();
         assert!(get(&conn, &other.id, &action.id).unwrap().is_none());
         assert!(list(&conn, &other.id, None, 50).unwrap().is_empty());
-        assert!(approve(&conn, &other.id, &action.id, &other_user.id, None, None).unwrap().is_none());
-        assert!(reject(&conn, &other.id, &action.id, &other_user.id, None).unwrap().is_none());
+        assert!(
+            approve(&conn, &other.id, &action.id, &other_user.id, None, None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(reject(&conn, &other.id, &action.id, &other_user.id, None)
+            .unwrap()
+            .is_none());
         assert!(!claim(&conn, &other.id, &action.id, &other_user.id).unwrap());
-        assert!(propose(&conn, &other.id, &new_action(&definition, &payload)).unwrap().is_none(), "a foreign definition cannot queue into another org");
-        assert_eq!(get(&conn, &org, &action.id).unwrap().unwrap().status, "pending");
+        assert!(
+            propose(&conn, &other.id, &new_action(&definition, &payload))
+                .unwrap()
+                .is_none(),
+            "a foreign definition cannot queue into another org"
+        );
+        assert_eq!(
+            get(&conn, &org, &action.id).unwrap().unwrap().status,
+            "pending"
+        );
         let _ = user;
     }
 }

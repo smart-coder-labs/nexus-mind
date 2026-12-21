@@ -120,7 +120,10 @@ pub fn validate(catalog: &Catalog) -> anyhow::Result<()> {
     for recipe in &catalog.recipes {
         let at = |what: &str| anyhow::anyhow!("recipe {}: {what}", recipe.key);
         if recipe.key.is_empty()
-            || !recipe.key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+            || !recipe
+                .key
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_')
             || !keys.insert(recipe.key.clone())
         {
             return Err(at("invalid or duplicate key"));
@@ -128,7 +131,10 @@ pub fn validate(catalog: &Catalog) -> anyhow::Result<()> {
         if !numbers.insert(recipe.number) {
             return Err(at("duplicate number"));
         }
-        if recipe.title_es.trim().is_empty() || recipe.summary.trim().is_empty() || recipe.instructions.trim().len() < 40 {
+        if recipe.title_es.trim().is_empty()
+            || recipe.summary.trim().is_empty()
+            || recipe.instructions.trim().len() < 40
+        {
             return Err(at("title, summary and instructions are required"));
         }
         if !AREAS.contains(&recipe.area.as_str()) && !EXTRA_AREAS.contains(&recipe.area.as_str()) {
@@ -154,11 +160,17 @@ pub fn validate(catalog: &Catalog) -> anyhow::Result<()> {
         {
             return Err(at("unknown org profile"));
         }
-        if recipe.actions.iter().any(|kind| !ACTION_KINDS.contains(&kind.as_str())) {
+        if recipe
+            .actions
+            .iter()
+            .any(|kind| !ACTION_KINDS.contains(&kind.as_str()))
+        {
             return Err(at("unknown action kind"));
         }
         if recipe.internal_auto_deliver && recipe.actions.iter().any(|kind| kind != "report") {
-            return Err(at("only internal reports may be delivered without approval"));
+            return Err(at(
+                "only internal reports may be delivered without approval",
+            ));
         }
         if recipe.auto_reply_supported && recipe.actions != ["whatsapp_draft"] {
             return Err(at("auto-reply is only for WhatsApp FAQ recipes"));
@@ -177,18 +189,28 @@ pub fn validate(catalog: &Catalog) -> anyhow::Result<()> {
             .map_err(|_| at("invalid default schedule"))?;
         }
         if recipe.kpis.is_empty() {
-            return Err(at("the guide says measure before enabling: at least one KPI"));
+            return Err(at(
+                "the guide says measure before enabling: at least one KPI",
+            ));
         }
         for (name, input) in &recipe.inputs {
-            if !matches!(input.get("type").and_then(|v| v.as_str()), Some("string" | "text" | "integer"))
-                || input.get("label").and_then(|v| v.as_str()).is_none_or(|v| v.trim().is_empty())
+            if !matches!(
+                input.get("type").and_then(|v| v.as_str()),
+                Some("string" | "text" | "integer")
+            ) || input
+                .get("label")
+                .and_then(|v| v.as_str())
+                .is_none_or(|v| v.trim().is_empty())
             {
                 return Err(at(&format!("input {name} needs a type and a label")));
             }
         }
     }
     if catalog.recipes.len() != 12 {
-        anyhow::bail!("the guide has 12 recipes, the catalog has {}", catalog.recipes.len());
+        anyhow::bail!(
+            "the guide has 12 recipes, the catalog has {}",
+            catalog.recipes.len()
+        );
     }
     Ok(())
 }
@@ -214,7 +236,12 @@ mod tests {
         let catalog = catalog();
         assert_eq!(catalog.recipes.len(), 12);
         for (index, recipe) in catalog.recipes.iter().enumerate() {
-            assert_eq!(recipe.number as usize, index + 1, "{} is out of order", recipe.key);
+            assert_eq!(
+                recipe.number as usize,
+                index + 1,
+                "{} is out of order",
+                recipe.key
+            );
         }
     }
 
@@ -228,7 +255,11 @@ mod tests {
                 .flat_map(|need| need.split('|'))
                 .collect();
             if recipe.actions.iter().any(|kind| kind == "email_draft") {
-                assert!(channels.iter().any(|k| matches!(*k, "gmail" | "resend")), "{}", recipe.key);
+                assert!(
+                    channels.iter().any(|k| matches!(*k, "gmail" | "resend")),
+                    "{}",
+                    recipe.key
+                );
             }
             if recipe.actions.iter().any(|kind| kind == "whatsapp_draft") {
                 assert!(channels.contains(&"whatsapp_kapso"), "{}", recipe.key);
@@ -258,8 +289,14 @@ mod tests {
     #[test]
     fn needs_accept_alternatives() {
         let recipe = recipe("cierre_mes").unwrap();
-        assert_eq!(recipe.missing_needs(&["twenty_crm", "resend"]), Vec::<String>::new());
-        assert_eq!(recipe.missing_needs(&["twenty_crm"]), vec!["gmail|resend".to_string()]);
+        assert_eq!(
+            recipe.missing_needs(&["twenty_crm", "resend"]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            recipe.missing_needs(&["twenty_crm"]),
+            vec!["gmail|resend".to_string()]
+        );
     }
 
     #[test]
@@ -272,9 +309,15 @@ mod tests {
         assert!(validate(&bad).is_err());
         let mut bad = catalog().clone();
         bad.recipes[2].internal_auto_deliver = true;
-        assert!(validate(&bad).is_err(), "outward drafts can never skip approval");
+        assert!(
+            validate(&bad).is_err(),
+            "outward drafts can never skip approval"
+        );
         let mut bad = catalog().clone();
-        bad.recipes[0].default_schedule = Schedule { kind: "weekly".into(), expression: Some("LUN 7".into()) };
+        bad.recipes[0].default_schedule = Schedule {
+            kind: "weekly".into(),
+            expression: Some("LUN 7".into()),
+        };
         assert!(validate(&bad).is_err());
         let mut bad = catalog().clone();
         bad.recipes[0].kpis.clear();
