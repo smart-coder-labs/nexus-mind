@@ -124,6 +124,7 @@ import type {
   StoredVerificationReport,
   AutonomousAgentTarget,
   QaProjectRepositories,
+  QaRepositoryGrant,
   AutonomousAgentOrgSettings,
   AutonomousAgentMetrics,
   FactoryActionPolicy,
@@ -1511,6 +1512,7 @@ export class NexusMindClient {
   }
 
   listQaProjectRepositories(projectId:string): Promise<QaProjectRepositories> { return this.request(`/v1/projects/${encodeURIComponent(projectId)}/qa-repositories`) }
+  grantQaProjectRepository(projectId:string,repository:string): Promise<QaRepositoryGrant> { return this.request(`/v1/projects/${encodeURIComponent(projectId)}/qa-repositories`,{method:'POST',body:JSON.stringify({repository,can_read:true,can_publish:false})}) }
   listAutonomousAgentTemplates(): Promise<AutonomousAgentTemplate[]> {
     // Error audits are created and configured from Monitoring, not by hand.
     return this.request<AutonomousAgentTemplate[]>('/v1/autonomous-agents/templates')

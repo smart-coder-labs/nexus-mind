@@ -15,6 +15,7 @@ function fixtureWizard(editing?: any, templates: any[] = [qaTemplate]) {
   const client = {
     listProjects: vi.fn().mockResolvedValue([{ id: 'p', name: 'QA Project' }]),
     listQaProjectRepositories: vi.fn().mockResolvedValue({ candidates: ['acme/web', 'acme/api', 'acme/index-only'], grants: [{ repository: 'acme/web', can_read: true }, { repository: 'acme/api', can_read: true }, { repository: 'acme/index-only', can_read: false }, { repository: 'foreign/repo', can_read: true }] }),
+    grantQaProjectRepository: vi.fn().mockResolvedValue({ repository: 'acme/index-only', can_read: true, can_publish: false }),
     createAutonomousAgent: vi.fn().mockResolvedValue({ id: 'a' }),
     updateAutonomousAgent: vi.fn().mockResolvedValue({ id: 'a' }),
     putAutonomousAgentTarget: vi.fn().mockResolvedValue({}),
@@ -28,6 +29,15 @@ function fixtureWizard(editing?: any, templates: any[] = [qaTemplate]) {
   return client
 }
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+it('authorizes an ungranted project repository and refreshes the grants', async () => {
+  const client = fixtureWizard({ id: 'a', name: 'QA edit', template_key: 'qa', revision: { config: { project_id: 'p' }, budgets: {} } })
+  next()
+  fireEvent.click(await screen.findByRole('button', { name: 'Authorize acme/index-only' }))
+  expect(screen.queryByRole('button', { name: 'Authorize acme/web' })).toBeNull()
+  await waitFor(() => expect(client.grantQaProjectRepository).toHaveBeenCalledWith('p', 'acme/index-only'))
+  await waitFor(() => expect(client.listQaProjectRepositories).toHaveBeenCalledTimes(2))
+})
 
 it('names each context checkbox and preserves editable diagnostic routing', async () => {
   const client = fixtureWizard({ id: 'a', name: 'QA edit', template_key: 'qa', revision: { config: { project_id: 'p', context_repos: ['acme/api'], outputs: ['nexusmind'] }, budgets: {} } })
