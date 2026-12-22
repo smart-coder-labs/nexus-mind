@@ -1612,6 +1612,8 @@ pub async fn update_code_project(
     if !auth.role.is_privileged() {
         return Err(forbidden());
     }
+    // Absent exclude_patterns with a project link leaves the patterns untouched.
+    let update_patterns = body.exclude_patterns.is_some() || body.project_id.is_none();
     let patterns = body.exclude_patterns.unwrap_or_default();
     // Enforce maximum 20 patterns
     if patterns.len() > 20 {
@@ -1622,6 +1624,30 @@ pub async fn update_code_project(
                 code: "validation_error".to_string(),
             }),
         ));
+    }
+    if let Some(project_id) = body.project_id.as_deref() {
+        // The FK alone would accept another organization's project id.
+        let in_org: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE org_id = ?1 AND id = ?2)",
+                rusqlite::params![auth.org_id, project_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| db_err(e.into()))?;
+        if !in_org {
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(ApiError {
+                    error: "Project not found".to_string(),
+                    code: "not_found".to_string(),
+                }),
+            ));
+        }
+        db_queries::link_code_project_to_project(&conn, &auth.org_id, id, project_id)
+            .map_err(db_err)?;
+        if !update_patterns {
+            return Ok(axum::Json(serde_json::json!({ "ok": true })));
+        }
     }
     let found =
         db_queries::update_code_project_exclude_patterns(&conn, &auth.org_id, id, &patterns)
@@ -2594,6 +2620,56 @@ mod tests {
             [project_b_code_id.to_string()], |row| row.get(0),
         ).unwrap();
         assert_eq!(count, 6);
+    }
+
+    #[tokio::test]
+    async fn patch_links_code_project_only_to_a_project_of_the_same_org() {
+        let (store, admin_key, _, code_id) = setup_code_access_fixture();
+        let (own_project, foreign_project) = {
+            let db = store.conn();
+            let conn = db.lock().unwrap();
+            conn.execute(
+                "UPDATE code_projects SET exclude_patterns = '[\"*.lock\"]' WHERE id = ?1",
+                [code_id],
+            )
+            .unwrap();
+            let own: String = conn
+                .query_row("SELECT id FROM projects WHERE name = 'project-a'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            let (other, _, _) =
+                q::bootstrap(&conn, "Other", "other", "admin@other.com", "Admin").unwrap();
+            let foreign = q::create_project(&conn, &other.id, "foreign", None, None).unwrap();
+            (own, foreign.id)
+        };
+        let patch = |project: &str| {
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/v1/code/projects/{code_id}"))
+                .header("Authorization", format!("Bearer {admin_key}"))
+                .header("Content-Type", "application/json")
+                .body(Body::from(format!(r#"{{"project_id":"{project}"}}"#)))
+                .unwrap()
+        };
+        let linked_to = |store: &SqliteStore| -> (Option<String>, String) {
+            let db = store.conn();
+            let conn = db.lock().unwrap();
+            conn.query_row(
+                "SELECT project_id, exclude_patterns FROM code_projects WHERE id = ?1",
+                [code_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+
+        let foreign = app(store.clone()).oneshot(patch(&foreign_project)).await.unwrap();
+        assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+        assert_eq!(linked_to(&store).0, None);
+
+        let own = app(store.clone()).oneshot(patch(&own_project)).await.unwrap();
+        assert_eq!(own.status(), StatusCode::OK);
+        assert_eq!(linked_to(&store), (Some(own_project), r#"["*.lock"]"#.to_string()));
     }
 
     // ── POST /v1/code/search ──────────────────────────────────────────────────

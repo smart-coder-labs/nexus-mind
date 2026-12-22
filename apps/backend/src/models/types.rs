@@ -1006,12 +1006,18 @@ pub struct CodeProject {
     /// Glob-like patterns to exclude from indexing (e.g. "*.lock", "node_modules/*").
     #[serde(default)]
     pub exclude_patterns: Vec<String>,
+    /// NexusMind project this repository belongs to (QA grants, project scope).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 /// Request body for `PATCH /v1/code/projects/:id`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct UpdateCodeProjectRequest {
     pub exclude_patterns: Option<Vec<String>>,
+    /// Links the repository to a project of the caller's organization.
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 /// Request body for `PATCH /v1/code/projects/:id/schedule`.
@@ -4488,6 +4494,7 @@ mod tests {
             index_status: None,
             archived_at: None,
             exclude_patterns: vec![],
+            project_id: Some("p1".into()),
         };
         let s = serde_json::to_string(&p).unwrap();
         let back: CodeProject = serde_json::from_str(&s).unwrap();

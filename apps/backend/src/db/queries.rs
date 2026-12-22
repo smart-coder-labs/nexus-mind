@@ -6062,7 +6062,7 @@ pub fn get_code_project(
     let result = conn.query_row(
         "SELECT id, org_id, name, root_path, repo_url, file_count, chunk_count, last_indexed, created_at,
                 reindex_interval_hours, last_indexed_at, last_index_error, indexed_files_count, index_status, archived_at,
-                exclude_patterns
+                exclude_patterns, project_id
          FROM code_projects WHERE org_id = ?1 AND name = ?2",
         rusqlite::params![org_id, name],
         |row| {
@@ -6084,6 +6084,7 @@ pub fn get_code_project(
                 index_status: row.get(13)?,
                 archived_at: row.get(14)?,
                 exclude_patterns: serde_json::from_str(&patterns_json).unwrap_or_default(),
+                project_id: row.get(16)?,
             })
         },
     );
@@ -6141,7 +6142,7 @@ pub fn get_code_project_by_id(
     let result = conn.query_row(
         "SELECT id, org_id, name, root_path, repo_url, file_count, chunk_count, last_indexed, created_at,
                 reindex_interval_hours, last_indexed_at, last_index_error, indexed_files_count, index_status, archived_at,
-                exclude_patterns
+                exclude_patterns, project_id
          FROM code_projects WHERE org_id = ?1 AND id = ?2",
         rusqlite::params![org_id, project_id],
         |row| {
@@ -6163,6 +6164,7 @@ pub fn get_code_project_by_id(
                 index_status: row.get(13)?,
                 archived_at: row.get(14)?,
                 exclude_patterns: serde_json::from_str(&patterns_json).unwrap_or_default(),
+                project_id: row.get(16)?,
             })
         },
     );
@@ -6205,7 +6207,7 @@ pub fn list_code_projects_filtered(
 ) -> Result<Vec<CodeProject>> {
     let base = "SELECT id, org_id, name, root_path, repo_url, file_count, chunk_count, last_indexed, created_at,
                 reindex_interval_hours, last_indexed_at, last_index_error, indexed_files_count, index_status, archived_at,
-                exclude_patterns
+                exclude_patterns, project_id
          FROM code_projects WHERE org_id = ?1";
     let sql = if include_archived {
         format!("{base} ORDER BY created_at DESC")
@@ -6234,6 +6236,7 @@ pub fn list_code_projects_filtered(
             index_status: row.get(13)?,
             archived_at: row.get(14)?,
             exclude_patterns: serde_json::from_str(&patterns_json).unwrap_or_default(),
+                project_id: row.get(16)?,
         })
     })?;
     rows.map(|r| r.map_err(Into::into)).collect()
@@ -6253,7 +6256,7 @@ pub fn list_code_projects_visible(
 
     let base = "SELECT cp.id, cp.org_id, cp.name, cp.root_path, cp.repo_url, cp.file_count, cp.chunk_count, cp.last_indexed, cp.created_at,
                 cp.reindex_interval_hours, cp.last_indexed_at, cp.last_index_error, cp.indexed_files_count, cp.index_status, cp.archived_at,
-                cp.exclude_patterns
+                cp.exclude_patterns, cp.project_id
          FROM code_projects cp
          JOIN projects p ON p.org_id = cp.org_id AND p.name = cp.name
          JOIN project_visibility pv ON pv.project_id = p.id AND pv.user_id = ?2
@@ -6285,6 +6288,7 @@ pub fn list_code_projects_visible(
             index_status: row.get(13)?,
             archived_at: row.get(14)?,
             exclude_patterns: serde_json::from_str(&patterns_json).unwrap_or_default(),
+                project_id: row.get(16)?,
         })
     })?;
     rows.map(|r| r.map_err(Into::into)).collect()
