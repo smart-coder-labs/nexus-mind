@@ -2639,7 +2639,7 @@ mod tests {
                 })
                 .unwrap();
             let (other, _, _) =
-                q::bootstrap(&conn, "Other", "other", "admin@other.com", "Admin").unwrap();
+                q::create_org(&conn, "Other", "other", "admin@other.com", "Admin").unwrap();
             let foreign = q::create_project(&conn, &other.id, "foreign", None, None).unwrap();
             (own, foreign.id)
         };
