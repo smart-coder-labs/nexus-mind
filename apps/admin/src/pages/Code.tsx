@@ -928,7 +928,6 @@ function RepositoriesTab({
   const { data: memProjects } = useQuery({
     queryKey: ['projects'],
     queryFn: () => client.listProjects(),
-    enabled: showForm,
   })
 
   const indexMut = useMutation({
@@ -974,8 +973,8 @@ function RepositoriesTab({
   })
 
   const updateProjectMut = useMutation({
-    mutationFn: ({ id, exclude_patterns }: { id: string; exclude_patterns: string[] }) =>
-      client.updateCodeProject(id, { exclude_patterns }),
+    mutationFn: ({ id, ...data }: { id: string; exclude_patterns?: string[]; project_id?: string }) =>
+      client.updateCodeProject(id, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['code-projects'] }),
   })
 
@@ -1328,6 +1327,23 @@ function RepositoriesTab({
                     {scheduleMut.isError && scheduleMut.variables?.id === p.id && (
                       <p className="text-xs text-status-error mt-1">
                         Failed. {scheduleMut.error instanceof Error ? scheduleMut.error.message : 'Please try again.'}
+                      </p>
+                    )}
+                    <span className="text-[10px] text-text-quaternary">Project:</span>
+                    <StyledSelect
+                      aria-label={`Project for ${p.name}`}
+                      value={p.project_id ?? ''}
+                      onChange={e => updateProjectMut.mutate({ id: p.id, project_id: e.target.value })}
+                      disabled={updateProjectMut.isPending && updateProjectMut.variables?.id === p.id}
+                      className="rounded-md bg-transparent border border-input text-base sm:text-sm text-text-secondary focus:outline-none focus:border-accent-blue/60 px-2 py-0.5 cursor-pointer disabled:opacity-50 transition-opacity shadow-xs focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]"
+                    >
+                      {/* shortcut: no unlink endpoint yet, so the empty option is only a placeholder */}
+                      <option value="" disabled>No project</option>
+                      {(memProjects ?? []).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                    </StyledSelect>
+                    {updateProjectMut.isError && updateProjectMut.variables?.id === p.id && updateProjectMut.variables.project_id && (
+                      <p className="text-xs text-status-error mt-1">
+                        Failed. {updateProjectMut.error instanceof Error ? updateProjectMut.error.message : 'Please try again.'}
                       </p>
                     )}
                   </div>

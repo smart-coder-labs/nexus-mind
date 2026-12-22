@@ -643,7 +643,7 @@ export class NexusMindClient {
     return this.request(`/v1/code/projects/${projectId}/reindex`, { method: 'POST' })
   }
 
-  updateCodeProject(id: string, data: { exclude_patterns?: string[] }): Promise<void> {
+  updateCodeProject(id: string, data: { exclude_patterns?: string[]; project_id?: string }): Promise<void> {
     return this.request(`/v1/code/projects/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
