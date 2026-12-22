@@ -342,6 +342,8 @@ export interface CodeProject {
   archived_at?: string | null
   /** v34: glob-like patterns to exclude from indexing */
   exclude_patterns?: string[]
+  /** NexusMind project the repository is linked to (QA repository grants). */
+  project_id?: string | null
 }
 
 export interface RetentionPreview {
