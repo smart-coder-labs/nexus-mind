@@ -1259,6 +1259,12 @@ function StepConfig({
   const client = useMemo(() => createClient(), [])
   const qaRepositoriesQuery = useQuery({ queryKey:['wizard-qa-repositories',state.qaProjectId],queryFn:()=>client.listQaProjectRepositories(state.qaProjectId),enabled:template==='qa'&&Boolean(state.qaProjectId) })
   const eligibleQaRepositories = [...new Set((qaRepositoriesQuery.data?.grants ?? []).filter(grant=>grant.can_read&&qaRepositoriesQuery.data?.candidates.includes(grant.repository)).map(grant=>grant.repository))].sort()
+  const ungrantedQaRepositories = (qaRepositoriesQuery.data?.candidates ?? []).filter(repository=>!eligibleQaRepositories.includes(repository))
+  const queryClient = useQueryClient()
+  const grantQaRepository = useMutation({
+    mutationFn:(repository:string)=>client.grantQaProjectRepository(state.qaProjectId,repository),
+    onSuccess:()=>queryClient.invalidateQueries({queryKey:['wizard-qa-repositories',state.qaProjectId]}),
+  })
   const judgesQuery = useQuery({
     queryKey: ['wizard-agents'],
     queryFn: () => client.listAutonomousAgents(),
@@ -1468,6 +1474,8 @@ function StepConfig({
             <legend className="text-xs font-medium text-text-secondary">Authorized context repositories</legend>
             <p className="mt-1 text-[11px] text-text-tertiary">Select project-linked repositories granted read access. They are cloned read-only for diagnosis.</p>
             {eligibleQaRepositories.length ? <div className="mt-2 space-y-1">{eligibleQaRepositories.map(repository=>{const selected=csv(state.contextRepos).includes(repository);return <label key={repository} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selected} onChange={event=>{const next=new Set(csv(state.contextRepos));event.target.checked?next.add(repository):next.delete(repository);set('contextRepos',[...next].join(', '))}} />{repository}</label>})}</div> : <p className="mt-2 text-xs text-text-tertiary">No project-linked repositories have an active read grant.</p>}
+            {ungrantedQaRepositories.length > 0 && <div className="mt-2 space-y-1">{ungrantedQaRepositories.map(repository=><div key={repository} className="flex items-center justify-between gap-2 text-sm text-text-secondary"><span>{repository}</span><Button type="button" size="sm" variant="secondary" aria-label={`Authorize ${repository}`} loading={grantQaRepository.isPending&&grantQaRepository.variables===repository} disabled={grantQaRepository.isPending} onClick={()=>grantQaRepository.mutate(repository)}>Authorize</Button></div>)}</div>}
+            {grantQaRepository.error && <p role="alert" className="mt-2 text-xs text-status-error">{(grantQaRepository.error as { message?: string }).message ?? 'Could not authorize the repository.'}</p>}
           </fieldset>}
           <div className="rounded-xl border border-border-primary p-3">
             <p className="text-xs font-medium text-text-secondary">Outputs</p>
