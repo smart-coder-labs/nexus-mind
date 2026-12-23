@@ -63,12 +63,12 @@ export interface AuthSession {
   user: User
 }
 
-export type AutonomousAgentTemplateKey = 'qa' | 'github_issue_resolver' | 'github_pr_reviewer' | 'lead_generation' | 'judge' | 'ai_content_manager' | 'ux_review' | 'product_strategist' | 'domain_research' | 'error_audit'
+export type AutonomousAgentTemplateKey = 'qa' | 'github_issue_resolver' | 'github_pr_reviewer' | 'lead_generation' | 'judge' | 'ai_content_manager' | 'ux_review' | 'product_strategist' | 'domain_research' | 'error_audit' | 'business_automation'
 export interface AutonomousAgentTemplate { key: AutonomousAgentTemplateKey; version: number; name: string; description: string; capabilities: string[]; default_budgets: Record<string, unknown>; config_schema:Record<string,unknown>; workflow:string[] }
 export interface AutonomousAgentDefinition { id:string; org_id:string; name:string; description:string|null; template_key:AutonomousAgentTemplateKey; template_version:number; status:'disabled'|'enabled'|'archived'; current_revision:number; created_by:string; created_at:string; updated_at:string; validation_status:'pending'|'valid'|'invalid' }
 export interface AutonomousAgentRevision { id:string; definition_id:string; revision:number; config:Record<string,unknown>; config_hash:string; capabilities:string[]; budgets:Record<string,unknown>; policy_generation:number; validation_status:'pending'|'valid'|'invalid'; validation:Record<string,unknown>|null; validated_at:string|null; created_by:string; created_at:string }
 export interface AutonomousAgentDetail extends AutonomousAgentDefinition { revision: AutonomousAgentRevision; judge_repositories?: string[] }
-export interface AutonomousAgentSchedule { id:string; definition_id:string; kind:'manual'|'daily'|'interval'; expression:string|null; timezone:string; misfire_policy:'run_once'|'skip'; next_run_at:string|null; enabled:boolean; created_at:string; updated_at:string }
+export interface AutonomousAgentSchedule { id:string; definition_id:string; kind:'manual'|'daily'|'interval'|'weekly'; expression:string|null; timezone:string; misfire_policy:'run_once'|'skip'; next_run_at:string|null; enabled:boolean; created_at:string; updated_at:string }
 export interface AutonomousAgentRun { trigger_origin?:{kind:string;delivery_id?:string;scan_id?:string;source_run_id?:string}|null; id:string; definition_id:string; revision_id:string; trigger_kind:string; occurrence_key:string; scheduled_for:string|null; snapshot_sha:string|null; status:string; budget:Record<string,unknown>; started_at:string|null; finished_at:string|null; created_at:string; archived_at:string|null }
 export interface QAScenarioResult { project_id:string|null; application:string; environment:string; run_id:string; attempt_id?:string; key:string; description:string; status:'passed'|'failed'|'blocked'; evidence:unknown; tested_at:string; checkpoint?:boolean }
 export interface QABatchPlan { run_id?:string;attempt_id:string;key:string;description:string;reason:string;status:string;planned_at:string }
@@ -77,7 +77,7 @@ export interface QAScenarioInventorySummary {application:string;environment:stri
 export interface QACoveragePage { scenarios: QAScenarioResult[]; checkpoints: QAScenarioResult[]; plans: QABatchPlan[]; inventory:QAScenarioInventory[]; inventory_summary:QAScenarioInventorySummary[]; next_cursor: string | null; next_checkpoint_cursor:string|null; next_plan_cursor:string|null; next_inventory_cursor:string|null }
 export interface AutonomousRuntimeHealth { status:'ready'|'degraded'|'reauth_required'|'unavailable'; reason_code:string|null; claude_version:string|null; checked_at:string|null; last_success_at:string|null; last_failure_at:string|null }
 export interface PiRuntimeHealth { status:'ready'|'blocked'|'unavailable'; reason_code:string|null }
-export interface AutonomousAgentConnector { id:string; kind:'github_app'|'slack'|'target_secret'; name:string; metadata:Record<string,unknown>; scopes:string[]; health:string; revocation_generation:number; secret_configured:boolean; created_at:string; updated_at:string }
+export interface AutonomousAgentConnector { id:string; kind:'github_app'|'slack'|'target_secret'|'linkedin'|BusinessConnectorKind; name:string; metadata:Record<string,unknown>; scopes:string[]; health:string; revocation_generation:number; secret_configured:boolean; created_at:string; updated_at:string }
 export interface AutonomousAgentFinding { id:string;definition_id:string;run_id:string;fingerprint:string;title:string;severity:string;status:string;summary:string;evidence:Record<string,unknown>;occurrence_count:number;created_at:string;updated_at:string }
 export interface AutonomousAgentDelivery { id:string;run_id:string;finding_id:string|null;channel:string;status:string;external_id:string|null;external_url:string|null;attempts:number;last_error_code:string|null;created_at:string;updated_at:string }
 export interface AutonomousAgentEvent { sequence:number;kind:string;payload:Record<string,unknown>;created_at:string }
@@ -1902,3 +1902,63 @@ export interface MonitorTestResult {
   slack: string
   github: string
 }
+
+/* ---- Business automations (recipes, connectors, approvals) ---- */
+export type BusinessConnectorKind = 'gmail' | 'whatsapp_kapso' | 'twenty_crm' | 'doblesaque_backoffice' | 'resend' | 'slack'
+export type BusinessOrgProfile = 'doblesaque' | 'smartcoderlabs' | 'generic'
+export interface BusinessRecipeInput { type: 'string' | 'text' | 'integer'; label: string; default?: string | number | null; required?: boolean }
+export interface BusinessRecipeKpi { key: string; label: string; unit: string }
+export interface BusinessRecipe {
+  key: string
+  number: number
+  title_es: string
+  area: string
+  summary: string
+  needs: string[]
+  optional: string[]
+  org_profiles: BusinessOrgProfile[]
+  profile_availability: Partial<Record<BusinessOrgProfile, string>>
+  default_schedule: { kind: 'manual' | 'interval' | 'daily' | 'weekly'; expression: string | null }
+  web_research: boolean
+  inputs: Record<string, BusinessRecipeInput>
+  reads: Record<string, unknown>
+  instructions: string
+  profile_notes: Partial<Record<BusinessOrgProfile, string>>
+  actions: BusinessActionKind[]
+  internal_auto_deliver: boolean
+  auto_reply_supported: boolean
+  kpis: BusinessRecipeKpi[]
+}
+export interface BusinessProfile { name: string; description: string; copy_rules: string[] }
+export interface BusinessConnectorKindInfo { kind: BusinessConnectorKind; label: string; how: 'oauth' | 'paste'; help: string; fields: { key: string; label: string; secret?: boolean; placeholder?: string }[] }
+export interface BusinessRecipeCatalog {
+  catalog: { version: number; source: string; golden_rule: string; profiles: Record<BusinessOrgProfile, BusinessProfile>; recipes: BusinessRecipe[] }
+  connector_kinds: BusinessConnectorKindInfo[]
+  gmail: { configured: boolean; missing_env: string[]; redirect_path: string }
+}
+export type BusinessActionKind = 'email_draft' | 'whatsapp_draft' | 'crm_update' | 'report'
+export type BusinessActionStatus = 'pending' | 'approved' | 'executing' | 'done' | 'failed' | 'rejected'
+export interface BusinessAction {
+  id: string
+  definition_id: string
+  definition_name: string | null
+  run_id: string | null
+  recipe: string
+  kind: BusinessActionKind
+  title: string
+  rationale: string
+  payload: Record<string, unknown>
+  approved_payload: Record<string, unknown> | null
+  status: BusinessActionStatus
+  auto_policy: string | null
+  decided_by: string | null
+  decided_at: string | null
+  decision_note: string | null
+  external_id: string | null
+  error_code: string | null
+  attempts: number
+  created_at: string
+  updated_at: string
+}
+export interface BusinessActionEvent { kind: string; actor: string; detail: Record<string, unknown>; created_at: string }
+export interface ConnectorTestResult { ok: boolean; detail?: string; error?: string; read_only_tools?: string[] }

@@ -9,7 +9,7 @@ use tower_cookies::CookieManagerLayer;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
 use crate::api::{
-    admin, agents, audit, auth, automation, autonomous_agents, autonomous_webhooks, backup, monitor,
+    admin, agents, audit, auth, automation, autonomous_agents, autonomous_webhooks, backup, business_automations, monitor,
     clients, code, context, conventions, docs, factory, factory_evals, factory_lookback,
     factory_model_config, factory_trajectory, github_auth, harnesses, health, internal, memory,
     middleware as api_mw, migrations as migrations_api, pets, policy, sdd, search, sessions,
@@ -823,6 +823,38 @@ pub fn build_with_store(conn: Connection, config: Config) -> (Router, SqliteStor
             delete(autonomous_agents::revoke_connector),
         )
         .route(
+            "/v1/autonomous-agent-connectors/:id/test",
+            post(business_automations::test_connector),
+        )
+        .route(
+            "/v1/business-automations/recipes",
+            get(business_automations::list_recipes),
+        )
+        .route(
+            "/v1/business-automations/gmail/authorize",
+            get(business_automations::gmail_authorize),
+        )
+        .route(
+            "/v1/autonomous-agent-actions",
+            get(business_automations::list_actions),
+        )
+        .route(
+            "/v1/autonomous-agent-actions/summary",
+            get(business_automations::actions_summary),
+        )
+        .route(
+            "/v1/autonomous-agent-actions/:id",
+            get(business_automations::get_action),
+        )
+        .route(
+            "/v1/autonomous-agent-actions/:id/approve",
+            post(business_automations::approve_action),
+        )
+        .route(
+            "/v1/autonomous-agent-actions/:id/reject",
+            post(business_automations::reject_action),
+        )
+        .route(
             "/v1/backups",
             get(backup::list_backups_handler).post(backup::create_backup_handler),
         )
@@ -967,6 +999,12 @@ pub fn build_with_store(conn: Connection, config: Config) -> (Router, SqliteStor
         .route(
             "/v1/autonomous-agents/linkedin/callback",
             get(autonomous_agents::linkedin_callback),
+        )
+        // Public Google OAuth redirect for business automations' Gmail; the
+        // signed, expiring `state` carries org/user.
+        .route(
+            "/v1/business-automations/gmail/callback",
+            get(business_automations::gmail_callback),
         )
         // Public evidence redirect: re-signs R2 screenshot URLs on every request so
         // finding images (and GitHub-embedded evidence) never expire. Unauthenticated

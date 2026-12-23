@@ -1,0 +1,350 @@
+{
+  "version": 1,
+  "source": "Guía «12 automatizaciones de IA para dueños y gerentes»",
+  "golden_rule": "Nada que salga de la empresa se envía sin que una persona lo apruebe.",
+  "profiles": {
+    "doblesaque": {
+      "name": "DobleSaque",
+      "description": "DobleSaque vende un software (SaaS) para clubes de pádel y tenis en Colombia: reservas, caja, POS, CRM de jugadores, torneos y comunicaciones en una sola app. Sus clientes son dueños y administradores de clubes. El módulo de Inteligencia artificial es un complemento pago que se agrega al plan.",
+      "copy_rules": [
+        "Todo borrador dirigido a un cliente o prospecto termina con la línea «💬 Escríbenos por WhatsApp: +57 311 3076563».",
+        "El eslogan es «Tu club en una sola app.». Nunca uses «Una reserva. Todo el club.».",
+        "La inteligencia artificial es un complemento pago: nunca digas que está «incluida en todos los planes».",
+        "Escribe en español de Colombia, cercano y profesional (tutea al dueño del club)."
+      ]
+    },
+    "smartcoderlabs": {
+      "name": "Smart Coder Labs",
+      "description": "Smart Coder Labs es una consultora de software e inteligencia artificial: construye proyectos a la medida (apps, automatizaciones, agentes de IA) y vende cursos de IA para equipos y directivos. Sus clientes son empresas y gerentes en Latinoamérica.",
+      "copy_rules": [
+        "Escribe en español neutro, profesional y concreto; nada de promesas genéricas.",
+        "Firma como el equipo de Smart Coder Labs salvo que la configuración indique otra firma."
+      ]
+    },
+    "generic": {
+      "name": "Empresa",
+      "description": "Una empresa pequeña o mediana. Usa solo lo que dicen la configuración, los datos de los conectores y la memoria de la organización.",
+      "copy_rules": [
+        "Escribe en el idioma de la configuración (español por defecto), claro y profesional."
+      ]
+    }
+  },
+  "recipes": [
+    {
+      "key": "facturas_proveedor",
+      "number": 1,
+      "title_es": "Facturas de proveedores sin digitar",
+      "area": "finanzas",
+      "summary": "Lee las facturas que llegan al correo (con etiqueta o adjunto), extrae proveedor, NIT, fecha, valor e impuestos y deja cada una lista para que contabilidad la revise.",
+      "needs": ["gmail"],
+      "optional": ["twenty_crm"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "daily", "expression": "07:00" },
+      "inputs": {
+        "gmail_query": { "type": "string", "label": "Qué correos leer (búsqueda de Gmail)", "default": "has:attachment (factura OR invoice) newer_than:2d" },
+        "currency": { "type": "string", "label": "Moneda", "default": "COP" }
+      },
+      "reads": { "gmail": { "query_input": "gmail_query", "max_messages": 25 } },
+      "instructions": "Revisa los correos de `connector_data.gmail.messages`. Para cada uno que sea una factura de proveedor, crea un hallazgo cuyo `record` tenga: proveedor, nit, numero_factura, fecha_emision, fecha_vencimiento, subtotal, impuestos, total, moneda, concepto, message_id y confianza (alta|media|baja). Copia los valores tal cual aparecen en el correo o su texto; si un dato no está, déjalo vacío y baja la confianza. No registres correos que no sean facturas. No propongas acciones: la revisión la hace contabilidad dentro de NexusMind.",
+      "profile_notes": {
+        "doblesaque": "Las facturas típicas son de hosting, pasarelas de pago, publicidad y proveedores de WhatsApp.",
+        "smartcoderlabs": "Las facturas típicas son de nube, licencias de software, freelancers y herramientas de IA."
+      },
+      "actions": [],
+      "kpis": [
+        { "key": "horas_semana_digitando", "label": "Horas a la semana digitando facturas", "unit": "horas" },
+        { "key": "errores_mes", "label": "Errores de digitación al mes", "unit": "errores" }
+      ]
+    },
+    {
+      "key": "gastos_equipo",
+      "number": 2,
+      "title_es": "Gastos del equipo y reembolsos",
+      "area": "finanzas",
+      "summary": "Ordena los soportes de gastos que el equipo manda por correo, los clasifica por categoría y marca los que no cumplen la política para que alguien decida.",
+      "needs": ["gmail"],
+      "optional": [],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "weekly", "expression": "FRI 16:00" },
+      "inputs": {
+        "gmail_query": { "type": "string", "label": "Qué correos leer", "default": "(gasto OR reembolso OR recibo) newer_than:7d" },
+        "policy": { "type": "text", "label": "Política de gastos (topes, qué se reembolsa)", "default": "" }
+      },
+      "reads": { "gmail": { "query_input": "gmail_query", "max_messages": 40 } },
+      "instructions": "Con los correos de `connector_data.gmail.messages` y la política de `inputs.policy`, crea un hallazgo por gasto con `record` {persona, fecha, comercio, categoria, valor, moneda, cumple_politica (true|false|desconocido), motivo, message_id}. Si la política está vacía, marca cumple_politica como desconocido. Usa severidad low para los que no cumplen y info para el resto. Cierra con un informe interno (acción `report`) con el total por persona y por categoría.",
+      "profile_notes": {},
+      "actions": ["report"],
+      "kpis": [
+        { "key": "dias_reembolso", "label": "Días promedio para reembolsar", "unit": "días" },
+        { "key": "horas_mes_revisando", "label": "Horas al mes revisando gastos", "unit": "horas" }
+      ]
+    },
+    {
+      "key": "cierre_mes",
+      "number": 3,
+      "title_es": "Cierre de mes y cartera vencida",
+      "area": "finanzas",
+      "summary": "Cruza lo facturado con lo cobrado, arma la lista de cartera vencida y deja listos los recordatorios de pago para que alguien los apruebe.",
+      "needs": ["twenty_crm", "gmail|resend"],
+      "optional": ["doblesaque_backoffice", "whatsapp_kapso"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "weekly", "expression": "MON 08:00" },
+      "inputs": {
+        "days_overdue": { "type": "integer", "label": "Días de mora para recordar", "default": 5 },
+        "tone": { "type": "string", "label": "Tono del recordatorio", "default": "amable y directo" }
+      },
+      "reads": { "twenty_crm": { "objects": ["opportunities", "companies", "people"], "limit": 60 }, "doblesaque_backoffice": { "tools": [] } },
+      "instructions": "Con los datos de `connector_data` (oportunidades ganadas, facturas o pagos del backoffice cuando estén), arma la conciliación: qué se facturó, qué se cobró y qué está vencido más de `inputs.days_overdue` días. Crea un hallazgo por cliente con saldo vencido (`record`: cliente, valor_vencido, dias_mora, fuente). Por cada uno, propone un `email_draft` (o `whatsapp_draft` si solo hay teléfono) de recordatorio con el valor exacto que muestran los datos. Si los datos no muestran un valor, no lo inventes: pon el cliente en el informe como «revisar a mano». Termina con un `report` interno del cierre.",
+      "profile_notes": {
+        "doblesaque": "Los clientes son clubes con suscripción mensual; la mora suele ser de la cuota del plan o del complemento de IA.",
+        "smartcoderlabs": "Los clientes pagan por hitos de proyecto o por cursos; nombra el hito o curso que aparece en los datos."
+      },
+      "actions": ["email_draft", "whatsapp_draft", "report"],
+      "kpis": [
+        { "key": "cartera_vencida", "label": "Cartera vencida hoy", "unit": "COP" },
+        { "key": "dias_cierre", "label": "Días que toma cerrar el mes", "unit": "días" }
+      ]
+    },
+    {
+      "key": "calificar_leads",
+      "number": 4,
+      "title_es": "Calificar los leads que llegan",
+      "area": "ventas",
+      "summary": "Lee los leads nuevos (correo, WhatsApp o CRM), les pone un puntaje según tu cliente ideal y propone actualizar el CRM para que ventas llame primero a los mejores.",
+      "needs": ["twenty_crm"],
+      "optional": ["gmail", "whatsapp_kapso"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "daily", "expression": "08:00" },
+      "inputs": {
+        "icp": { "type": "text", "label": "Cliente ideal (quién te compra y quién no)", "required": true, "default": "" },
+        "gmail_query": { "type": "string", "label": "Correos de leads", "default": "(cotización OR demo OR información) newer_than:1d" }
+      },
+      "reads": { "twenty_crm": { "objects": ["people", "companies"], "limit": 40 }, "gmail": { "query_input": "gmail_query", "max_messages": 20 }, "whatsapp_kapso": { "limit": 30 } },
+      "instructions": "Identifica los leads nuevos en `connector_data` y califícalos de 0 a 100 frente al cliente ideal de `inputs.icp`. Crea un hallazgo por lead (`record`: nombre, empresa, canal, puntaje, razones, siguiente_paso). Por cada lead propone un `crm_update` con el puntaje y el siguiente paso (objeto people o companies de Twenty; usa el id cuando el lead ya exista). No contactes a nadie.",
+      "profile_notes": {
+        "doblesaque": "Cliente ideal típico: club de pádel o tenis en Colombia con 2 o más canchas que hoy reserva por WhatsApp o Excel.",
+        "smartcoderlabs": "Cliente ideal típico: empresa con presupuesto para un proyecto de software o IA, o un gerente que quiere formar a su equipo en IA."
+      },
+      "actions": ["crm_update", "report"],
+      "kpis": [
+        { "key": "minutos_respuesta", "label": "Minutos promedio en responder un lead", "unit": "minutos" },
+        { "key": "conversion_lead", "label": "% de leads que se vuelven clientes", "unit": "%" }
+      ]
+    },
+    {
+      "key": "prospectos",
+      "number": 5,
+      "title_es": "Prospección con mensajes personalizados",
+      "area": "ventas",
+      "summary": "Investiga prospectos que encajan con tu cliente ideal y escribe un primer mensaje personalizado para cada uno; tú decides cuáles salen.",
+      "needs": ["gmail|resend"],
+      "optional": ["twenty_crm"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "weekly", "expression": "TUE,THU 09:00" },
+      "web_research": true,
+      "inputs": {
+        "icp": { "type": "text", "label": "A quién buscar", "required": true, "default": "" },
+        "count": { "type": "integer", "label": "Prospectos por ejecución", "default": 5 }
+      },
+      "reads": { "twenty_crm": { "objects": ["companies"], "limit": 60 } },
+      "instructions": "Busca en la web hasta `inputs.count` prospectos reales que encajen con `inputs.icp` y que NO estén ya en `connector_data.twenty_crm` (compara por nombre o dominio). Verifica cada dato en una fuente pública y cítala en `record.fuentes`. Crea un hallazgo por prospecto (`record`: empresa, sitio, ciudad, contacto, cargo, correo_publico, por_que_encaja, fuentes) y propone un `email_draft` corto y personalizado solo si hay un correo público verificado; si no, deja el borrador en el hallazgo sin acción. Nunca adivines correos.",
+      "profile_notes": {
+        "doblesaque": "Prospectos: clubes de pádel y tenis en Colombia. Menciona algo concreto del club (canchas, torneos, redes).",
+        "smartcoderlabs": "Prospectos: empresas medianas que podrían automatizar procesos con IA, o gerentes que buscan formación en IA."
+      },
+      "actions": ["email_draft", "crm_update"],
+      "kpis": [
+        { "key": "respuestas_100", "label": "Respuestas por cada 100 mensajes", "unit": "respuestas" },
+        { "key": "reuniones_mes", "label": "Reuniones agendadas al mes", "unit": "reuniones" }
+      ]
+    },
+    {
+      "key": "clientes_dormidos",
+      "number": 6,
+      "title_es": "Reactivar clientes dormidos",
+      "area": "ventas",
+      "summary": "Encuentra clientes que dejaron de comprar o de usar el producto y prepara un mensaje para reactivarlos, con una razón concreta.",
+      "needs": ["twenty_crm|doblesaque_backoffice", "gmail|resend|whatsapp_kapso"],
+      "optional": [],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "weekly", "expression": "WED 09:00" },
+      "inputs": {
+        "inactive_days": { "type": "integer", "label": "Días sin actividad para considerarlo dormido", "default": 60 },
+        "max_messages": { "type": "integer", "label": "Mensajes por ejecución", "default": 10 }
+      },
+      "reads": { "twenty_crm": { "objects": ["companies", "people", "opportunities"], "limit": 80 }, "doblesaque_backoffice": { "tools": [] } },
+      "instructions": "Con `connector_data`, encuentra clientes sin actividad en más de `inputs.inactive_days` días. Crea un hallazgo por cliente (`record`: cliente, ultima_actividad, que_compraba, razon_para_volver). Propone hasta `inputs.max_messages` borradores (`email_draft` o `whatsapp_draft` según el dato de contacto disponible) personalizados con lo que el cliente compraba. No ofrezcas descuentos ni precios que no estén en la configuración.",
+      "profile_notes": {
+        "doblesaque": "Un club dormido es uno que dejó de registrar reservas o canceló el plan. La razón para volver debe ser una función concreta de la app.",
+        "smartcoderlabs": "Un cliente dormido es una empresa con proyecto terminado o curso tomado hace meses; propone la siguiente etapa lógica."
+      },
+      "actions": ["email_draft", "whatsapp_draft"],
+      "kpis": [
+        { "key": "clientes_dormidos", "label": "Clientes dormidos hoy", "unit": "clientes" },
+        { "key": "reactivados_mes", "label": "Clientes reactivados al mes", "unit": "clientes" }
+      ]
+    },
+    {
+      "key": "propuestas",
+      "number": 7,
+      "title_es": "Propuestas comerciales en minutos",
+      "area": "ventas",
+      "summary": "Arma el borrador de la propuesta a partir de tus plantillas y precios y de lo que se habló con el cliente; tú la revisas y la envías.",
+      "needs": ["twenty_crm"],
+      "optional": ["gmail", "resend"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "manual", "expression": null },
+      "inputs": {
+        "price_list": { "type": "text", "label": "Precios y paquetes vigentes (pégalos aquí)", "required": true, "default": "" },
+        "template": { "type": "text", "label": "Plantilla o estructura de la propuesta", "default": "" },
+        "opportunity_stage": { "type": "string", "label": "Etapa del CRM que necesita propuesta", "default": "PROPOSAL" }
+      },
+      "reads": { "twenty_crm": { "objects": ["opportunities", "companies", "people", "notes"], "limit": 40 } },
+      "instructions": "Para cada oportunidad de `connector_data.twenty_crm` en la etapa `inputs.opportunity_stage`, escribe un borrador de propuesta con la plantilla de `inputs.template` usando SOLO los precios de `inputs.price_list`. Si falta un precio, escribe «[POR DEFINIR]» en vez de inventarlo. Crea un hallazgo por propuesta (`record`: cliente, oportunidad_id, alcance, precio_total, supuestos) y propone un `email_draft` con la propuesta para el contacto principal.",
+      "profile_notes": {
+        "doblesaque": "Las propuestas son para clubes: plan (Inicio, Club, Pro o Max) según canchas y usuarios, y el complemento de IA como opcional pago.",
+        "smartcoderlabs": "Las propuestas son de proyectos (alcance, hitos, entregables) o de cursos (temario, horas, participantes)."
+      },
+      "actions": ["email_draft", "crm_update"],
+      "kpis": [
+        { "key": "horas_propuesta", "label": "Horas para armar una propuesta", "unit": "horas" },
+        { "key": "propuestas_ganadas", "label": "% de propuestas ganadas", "unit": "%" }
+      ]
+    },
+    {
+      "key": "atencion_whatsapp",
+      "number": 8,
+      "title_es": "Atención por WhatsApp sin dejar a nadie en visto",
+      "area": "servicio",
+      "summary": "Lee los mensajes nuevos de WhatsApp, prepara la respuesta a las preguntas frecuentes con lo que sabe la empresa y pasa a una persona lo que no tiene claro.",
+      "needs": ["whatsapp_kapso"],
+      "optional": ["twenty_crm"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "interval", "expression": "30" },
+      "inputs": {
+        "faq": { "type": "text", "label": "Preguntas frecuentes y sus respuestas", "default": "" },
+        "handoff_to": { "type": "string", "label": "Quién atiende lo que la IA no sabe", "default": "el equipo comercial" }
+      },
+      "reads": { "whatsapp_kapso": { "limit": 40 }, "knowledge": { "limit": 30 } },
+      "instructions": "Para cada mensaje entrante de `connector_data.whatsapp_kapso.messages` que aún no tenga respuesta, decide: si la respuesta está en `inputs.faq` o en `knowledge`, propone un `whatsapp_draft` con esa respuesta y marca `payload.faq_only` = true; si no estás seguro, NO respondas: crea un hallazgo de severidad medium «Pasar a persona» con el resumen y a quién (`inputs.handoff_to`). Nunca prometas precios, fechas ni condiciones que no estén escritos en la FAQ o en el conocimiento.",
+      "profile_notes": {
+        "doblesaque": "Preguntas típicas: precios de planes, cómo funciona la app, demo, soporte. El soporte de un club existente va a una persona.",
+        "smartcoderlabs": "Preguntas típicas: cursos, fechas, cotizaciones de proyectos. Cotizaciones siempre van a una persona."
+      },
+      "actions": ["whatsapp_draft"],
+      "auto_reply_supported": true,
+      "kpis": [
+        { "key": "minutos_primera_respuesta", "label": "Minutos a la primera respuesta", "unit": "minutos" },
+        { "key": "mensajes_sin_responder", "label": "Mensajes sin responder al final del día", "unit": "mensajes" }
+      ]
+    },
+    {
+      "key": "pedidos_foto",
+      "number": 9,
+      "title_es": "Pedidos a partir de una foto",
+      "area": "operaciones",
+      "summary": "Convierte la foto de una lista o pedido que manda un cliente en un pedido ordenado para revisar.",
+      "needs": ["whatsapp_kapso|gmail"],
+      "optional": ["twenty_crm"],
+      "org_profiles": ["smartcoderlabs", "generic"],
+      "profile_availability": {
+        "doblesaque": "DobleSaque no tiene bodega: esta receta vive dentro del POS de DobleSaque para los clubes (inventario y pedidos a proveedores). No se activa como automatización de la empresa."
+      },
+      "default_schedule": { "kind": "daily", "expression": "09:00" },
+      "inputs": {
+        "catalog": { "type": "text", "label": "Catálogo de productos o servicios (nombre y referencia)", "default": "" }
+      },
+      "reads": { "whatsapp_kapso": { "limit": 30 }, "gmail": { "query": "has:attachment (pedido OR orden) newer_than:1d", "max_messages": 15 } },
+      "instructions": "Para cada mensaje con un pedido (texto o descripción de una imagen adjunta) en `connector_data`, crea un hallazgo con `record` {cliente, items: [{referencia, descripcion, cantidad}], dudas}. Relaciona cada ítem con `inputs.catalog`; lo que no encuentres va en `dudas`. Propone una respuesta de confirmación (`whatsapp_draft` o `email_draft`) que repita el pedido para que el cliente lo confirme. No confirmes precios ni fechas de entrega.",
+      "profile_notes": {
+        "smartcoderlabs": "Para Smart Coder Labs aplica a solicitudes de cursos o licencias que llegan como foto o PDF."
+      },
+      "actions": ["whatsapp_draft", "email_draft"],
+      "kpis": [
+        { "key": "minutos_pedido", "label": "Minutos para digitar un pedido", "unit": "minutos" },
+        { "key": "pedidos_con_error", "label": "% de pedidos con error", "unit": "%" }
+      ]
+    },
+    {
+      "key": "pronostico",
+      "number": 10,
+      "title_es": "Pronóstico de caja y ventas",
+      "area": "gerencia",
+      "summary": "Proyecta las ventas y la caja de las próximas semanas con los datos del CRM y la facturación, y avisa si viene un mes apretado.",
+      "needs": ["twenty_crm|doblesaque_backoffice"],
+      "optional": ["slack"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "weekly", "expression": "MON 06:30" },
+      "inputs": {
+        "weeks": { "type": "integer", "label": "Semanas a proyectar", "default": 8 },
+        "fixed_costs": { "type": "text", "label": "Gastos fijos del mes (opcional)", "default": "" }
+      },
+      "reads": { "twenty_crm": { "objects": ["opportunities"], "limit": 100 }, "doblesaque_backoffice": { "tools": [] } },
+      "instructions": "Con las oportunidades (etapa, valor, fecha de cierre) y los datos de facturación de `connector_data`, proyecta ingresos de las próximas `inputs.weeks` semanas en tres escenarios (conservador, probable, optimista) y explica cada supuesto. Si hay `inputs.fixed_costs`, calcula la caja neta. Usa SOLO cifras de los datos; si faltan, dilo. Entrega un `report` interno con la tabla y las alertas, y un hallazgo por cada riesgo (severidad medium si una semana queda en negativo).",
+      "profile_notes": {
+        "doblesaque": "Los ingresos son recurrentes (suscripciones de clubes); proyecta renovaciones y nuevas altas por separado.",
+        "smartcoderlabs": "Los ingresos son por proyecto y por curso; separa lo firmado de lo probable."
+      },
+      "actions": ["report"],
+      "internal_auto_deliver": true,
+      "kpis": [
+        { "key": "error_pronostico", "label": "% de error del último pronóstico", "unit": "%" },
+        { "key": "horas_excel", "label": "Horas al mes armando el Excel", "unit": "horas" }
+      ]
+    },
+    {
+      "key": "rrhh_respuestas",
+      "number": 11,
+      "title_es": "Respuestas al equipo sobre políticas internas",
+      "area": "personas",
+      "summary": "Responde las preguntas del equipo sobre vacaciones, horarios, procesos y herramientas con los documentos y memorias de la empresa. Todo es interno.",
+      "needs": [],
+      "optional": ["slack", "gmail"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "daily", "expression": "08:30" },
+      "inputs": {
+        "questions_source": { "type": "string", "label": "Correos con preguntas del equipo", "default": "to:equipo (pregunta OR duda) newer_than:1d" },
+        "policies": { "type": "text", "label": "Políticas internas (si no están en la memoria)", "default": "" }
+      },
+      "reads": { "knowledge": { "limit": 40 }, "gmail": { "query_input": "questions_source", "max_messages": 15 } },
+      "instructions": "Responde las preguntas internas que llegan en `connector_data.gmail.messages` usando SOLO `knowledge` y `inputs.policies`. Para cada pregunta crea un hallazgo con `record` {quien, pregunta, respuesta, fuente}. Si la respuesta no está escrita, dilo y sugiere a quién preguntar; no inventes políticas. Agrupa las respuestas en un `report` interno para el equipo.",
+      "profile_notes": {
+        "doblesaque": "Equipo pequeño: preguntas de turnos de soporte, onboarding de clubes y uso de herramientas.",
+        "smartcoderlabs": "Equipo pequeño: preguntas de procesos de proyecto, herramientas de IA permitidas y horarios."
+      },
+      "actions": ["report"],
+      "internal_auto_deliver": true,
+      "kpis": [
+        { "key": "preguntas_semana", "label": "Preguntas repetidas a la semana", "unit": "preguntas" },
+        { "key": "horas_respondiendo", "label": "Horas a la semana respondiendo lo mismo", "unit": "horas" }
+      ]
+    },
+    {
+      "key": "informe_lunes",
+      "number": 12,
+      "title_es": "Informe gerencial del lunes",
+      "area": "gerencia",
+      "summary": "Cada lunes arma un informe corto con ventas, clientes, cartera y alertas de la semana, y lo deja en Slack o en el correo de los administradores.",
+      "needs": ["twenty_crm|doblesaque_backoffice"],
+      "optional": ["slack", "gmail", "resend"],
+      "org_profiles": ["doblesaque", "smartcoderlabs", "generic"],
+      "default_schedule": { "kind": "weekly", "expression": "MON 07:00" },
+      "inputs": {
+        "recipients": { "type": "string", "label": "Correos de los administradores (separados por coma)", "default": "" },
+        "focus": { "type": "string", "label": "Qué quieres ver siempre", "default": "ventas, clientes nuevos, cartera, alertas" }
+      },
+      "reads": { "twenty_crm": { "objects": ["opportunities", "companies"], "limit": 100 }, "doblesaque_backoffice": { "tools": [] } },
+      "instructions": "Arma el informe de la semana que terminó con los datos de `connector_data`: qué pasó (cifras de los datos), qué cambió frente a la semana anterior cuando se pueda calcular, 3 alertas y 3 decisiones sugeridas. Enfócate en `inputs.focus`. Usa solo cifras de los datos. Entrega un único `report` cuyo `payload.recipients` sean los correos de `inputs.recipients` y cuyo `fingerprint` incluya la fecha del lunes (informe-AAAA-MM-DD).",
+      "profile_notes": {
+        "doblesaque": "Métricas clave: clubes activos, altas y bajas, MRR, clubes con IA, tickets de soporte.",
+        "smartcoderlabs": "Métricas clave: proyectos activos, propuestas enviadas y ganadas, cursos vendidos, cartera."
+      },
+      "actions": ["report"],
+      "internal_auto_deliver": true,
+      "kpis": [
+        { "key": "horas_informe", "label": "Horas armando el informe semanal", "unit": "horas" },
+        { "key": "decisiones_tardias", "label": "Decisiones tomadas tarde por falta de datos (al mes)", "unit": "decisiones" }
+      ]
+    }
+  ]
+}

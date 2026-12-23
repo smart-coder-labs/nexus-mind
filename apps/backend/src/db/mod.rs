@@ -5,6 +5,7 @@ pub mod workflow_runtime;
 pub mod workspace_secrets;
 pub mod github_review_hooks;
 pub mod autonomous_scope;
+pub mod business_actions;
 pub mod connection;
 pub mod doc_queries;
 pub mod factory_intake;

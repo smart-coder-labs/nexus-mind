@@ -37,6 +37,8 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Activity,
+  Sparkles,
+  CheckSquare,
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '../auth/AuthContext'
@@ -270,6 +272,20 @@ const NAV_GROUPS: NavGroup[] = [
         label: 'Agentes',
         href: '/factory/agents',
         icon: Bot,
+        adminOnly: true,
+        requiredPermission: 'autonomous_agent:read',
+      },
+      {
+        label: 'Automatizaciones',
+        href: '/factory/business',
+        icon: Sparkles,
+        adminOnly: true,
+        requiredPermission: 'autonomous_agent:read',
+      },
+      {
+        label: 'Aprobaciones',
+        href: '/factory/approvals',
+        icon: CheckSquare,
         adminOnly: true,
         requiredPermission: 'autonomous_agent:read',
       },

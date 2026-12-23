@@ -6,6 +6,7 @@ pub mod automation;
 pub mod autonomous_agents;
 pub mod autonomous_webhooks;
 pub mod backup;
+pub mod business_automations;
 pub mod clients;
 pub mod code;
 pub mod context;
